@@ -90,6 +90,8 @@ robodata merge ./day1_am ./day2_pm -o ./merged_v3 \
 
 ## 二、现在版本（`v2.6.2`）到底能帮你干什么？
 
+![RoboData v2.6.2 只读具身数据体检与无损修复全链路架构](docs/assets/robodata-v262-architecture.png)
+
 不堆大词，按你平时打开数据到导出的顺序讲清 5 件实事：
 
 1. **6 种格式纯 Python 直接打开，五千条大集 `1.94 s` 秒开**
@@ -121,7 +123,9 @@ robodata merge ./day1_am ./day2_pm -o ./merged_v3 \
 - 训到 `@20k` 步 IoU **`77.0%`（`76.95% ± 4.47%`）**：比直接全删高 **`+19.9 pp`（95% CI `13.9–25.8`，`p = 2.3e-10`）**，比原始脏数据高 **`+12.5 pp`（`p = 1.5e-4`）**；把全部检查点（`N=600`）合起来看，比直接全删仍高 `+13.6 pp`（`p = 2.4e-16`）。
 - 高精度推到位（IoU `≥95%`）的比例从直接全删的 `18.7%` 提到 **`50.7%`（`+32.0 pp`，`p = 1.2e-9`），略超全纯净数据训出来的 `48.7%`**；动作加速度抖动从 `v2.4.4` 的 `1,045.5` 压低 **`-46.3%` 至 `561.4`**。
 
-### 2. 3D 双臂 ALOHA 抓方块 · `v2.4.4` 五组对照（官方 `ACTPolicy` · A100 `bf16` · 3 种子 × 2 万步）
+![2D PushT v2.6.2 三种子学习曲线、150 回合分布与 2×2 正交消融实测图](docs/assets/pusht-2d-v262-benchmark.png)
+
+### 2. 3D 双臂 ALOHA 抓方块 · `v2.6.2` 多组对照（官方 `ACTPolicy` · A100 `bf16` · 3 种子 × 2 万步）
 
 把**镜头糊片+强光遮挡**、**电机卡停+关节顶限位**、**控制滞后**和**手部抖动**全混进 62 条训练集，并加了一组 **「旧版 17 规则基线」** 对照：
 
@@ -138,7 +142,9 @@ robodata merge ./day1_am ./day2_pm -o ./merged_v3 \
 - **`v2.6.2` 把 50Hz 双臂控制滞后召回率从 `4/8` 拉满到 `8/8`（100%）**：`@20k` 步成功率达到 **`46.7%`**，比直接全删高 **`+14.0 pp`（95% CI `6.0–22.0`，`p = 0.0010`）**，比原始脏数据高 **`+15.3 pp`（`p = 0.0016`）**，同时动作抖动压到 **`30.9 rad/s²`**（比旧 17 规则稳 `24.8%`，贴近纯净上限 `29.4`）。
 - 自适应零奈奎斯特平滑把导出轨迹最差加速度压低 **57 倍**（`0/40` 告警）。
 
-![3D 双臂 ALOHA v2.4.4 五组三种子实测图](docs/assets/aloha-3d-3seed-benchmark.png)
+![3D 双臂 ALOHA v2.6.2 三种子学习曲线、2×2 正交协同与帕累托权衡实测图](docs/assets/aloha-3d-v262-benchmark.png)
+
+![零奈奎斯特自适应平滑 FIR 频响曲线与 50Hz ALOHA 动作速度功率谱密度实测](docs/assets/nyquist-psd-v262.png)
 
 ### 3. 真机、触觉与导出吞吐
 
@@ -149,16 +155,12 @@ robodata merge ./day1_am ./day2_pm -o ./merged_v3 \
 
 每组的完整配对统计（含各训练步数、各评测窗口）和按场景的参数建议（比如真机需要静止等指令时裁剪留几帧缓冲、灵巧手怎么开平滑），见 [完整云端实验](docs/BENCHMARKS_CLOUD.md)。
 
+![真机 6-DoF SO-101 v2.6.2 批次超额延迟校准与原生裁剪边界实测图](docs/assets/so101-real-v262-benchmark.png)
+
+![零注噪真实触觉灵巧手 TAPTIC v2.6.2 无损毛刺修复与 3 种子分维度精度实测图](docs/assets/taptic-real-v262-benchmark.png)
+
 <details>
-<summary>展开：2D PushT / 真机 SO-101 / 触觉灵巧手 TAPTIC 实测图 & 本地 12 秒自复现质检精度表</summary>
-
-![2D PushT v2.4.5 自适应平滑消融实测图](docs/assets/pusht-2d-benchmark.png)
-
-![注噪真机 SO-101 v2.4.4 五组三种子对比图](docs/assets/so101-mixed-3seed-benchmark.png)
-
-![零注噪原生真机 SO-101 v2.4.4 三种子双窗口对比图](docs/assets/so101-native-3seed-benchmark.png)
-
-![零注噪真机触觉灵巧手 TAPTIC v2.4.4 三种子实测图](docs/assets/taptic-native-3seed-benchmark.png)
+<summary>展开：本地 12 秒自复现质检精度表 & 5 份一键复现 Colab Notebook</summary>
 
 本地 12 秒自测 6 项 `v2.2+` 新质检器：`uv run --locked python scripts/bench_v220_qc_accuracy.py`（[详细真机审计](docs/QC_BENCHMARK.md)）
 

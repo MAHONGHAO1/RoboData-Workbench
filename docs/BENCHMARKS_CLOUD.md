@@ -2,6 +2,8 @@
 
 Every table below comes from end-to-end NVIDIA cloud GPU runs (`A100-SXM4 40GB bf16`, `RTX PRO 6000 Blackwell 96GB bf16`, `L4 24GB bf16`, and `T4 15GB fp16`) using **unmodified official HuggingFace LeRobot policies** (`ACTPolicy` and `DiffusionPolicy`) and **zero ground-truth fault labels** during curation.
 
+![RoboData v2.6.2 Read-Only Embodied Data Curation & Repair Pipeline](assets/robodata-v262-architecture.png)
+
 Tracks 1–6 were run end-to-end under `robodata-workbench==2.4.4` with **100% homogeneous hardware / precision / batch size** across all arms and all 3 training seeds (`42, 102, 202`). Under `robodata-workbench==2.4.5` (adaptive zero-Nyquist smoothing + post-smooth residual check), we ran a **controlled single-variable ablation** (`arm_b_v245 × 3` seeds) on identical A100 (Track 1 ALOHA) and L4 (Track 3 PushT) hardware while reusing the unchanged deterministic `arm_a/d/v1/c` baselines. We report wins, ties, and physical trade-offs verbatim (two-sided exact McNemar / Wilcoxon `p` and 10,000-resample paired bootstrap 95% CIs).
 
 ## Reproducible Colab Notebooks
@@ -43,7 +45,7 @@ Tracks 1–6 were run end-to-end under `robodata-workbench==2.4.4` with **100% h
     - `@20k` (`N=150` paired): **`+14.00 pp`** vs. Drop-Only (`95% CI [+6.00, +22.00]`, `p = 0.0010`); **`+15.33 pp`** vs. Raw Dirty (`95% CI [+6.00, +24.67]`, `p = 0.0016`); significantly outperforms every single-component ablation (`+12.67 pp` vs. gate-only `34.0%`, `p = 0.0023`; `+15.33 pp` vs. lag-only `31.3%`, `p = 0.0001`; `+9.33 pp` vs. smooth-only `37.3%`, `p = 0.0164`); vs. Clean Oracle `-5.33 pp` (`p = 0.276` NS); vs. `v2.4.4` `+6.00 pp` (`p = 0.117` NS).
     - Pooled `5k–20k` (`N=600` paired): `40.17%`, **`+5.00 pp`** vs. Raw Dirty (`95% CI [+0.17, +9.83]`, `p = 0.0441`); vs. Drop-Only `+1.83 pp` (`p = 0.449` NS); vs. Clean Oracle `-4.67 pp` (`p = 0.0488`).
 
-![3D Bimanual ALOHA v2.4.4 5-arm 3-seed benchmark](assets/aloha-3d-3seed-benchmark.png)
+![3D Bimanual ALOHA v2.6.2 3-seed transfer curve, 2x2 operator synergy & smoothness Pareto frontier](assets/aloha-3d-v262-benchmark.png)
 
 ![Held-out pose #1034 2x2 closed-loop rollout comparison (v2.4.4)](assets/aloha-3d-2x2-v244.gif)
 
@@ -78,7 +80,7 @@ Measured identically (`4` episodes × `100` frames = `400` frames, `LeRobotDatas
 
 - **Servo phase lead vs. excess transport lag**: In `v2.4.4`, batch `adopt_lag_alignments` (`32` eps shifted to zero lag) stripped the native `~3`-frame Feetech PD servo phase lead from `26` healthy trajectories (`5.21°` active L1). In `v2.6.2`, cohort-relative excess-lag calibration (`Δτ = τ - τ_servo`) calibrates the 3-frame hardware servo baseline (`severity=info`, zero penalty) and shifts **only** the `6/6` anomalous lagged outlier episodes by `+3–4` frames, cutting `active_span` L1 down to **`4.68° ± 0.02°`** (`-0.52°` paired vs. `v2.4.4`, `p = 0.00018`; `-0.27°` vs. `Raw Dirty`, `p = 0.024`; `-0.46°` vs. `Drop-Only`, `p = 0.0031`), statistically matching the `4.65°` Clean Oracle (`p = 0.92`).
 
-![Real SO-101 Mixed v2.4.4 5-arm 3-seed benchmark](assets/so101-mixed-3seed-benchmark.png)
+![Real 6-DoF SO-101 v2.6.2 cohort excess-lag calibration and native trim-paradox ablation](assets/so101-real-v262-benchmark.png)
 
 ---
 
@@ -89,7 +91,7 @@ Measured identically (`4` episodes × `100` frames = `400` frames, `LeRobotDatas
   - **`@4,000` steps (`active_span`)**: `native_v244` beats `native_raw` on L1 (`4.77° vs. 4.84°`, `p=0.56`), p99 (`27.4° vs. 28.9°`, `-1.5°`), and **statistically significantly smoother acceleration (`1,912 vs. 2,179°/s²`, `-12.3%`, 95% CI `[-422, -111]`, two-sided Wilcoxon `p = 0.0020`)**.
   - **`@8,000` steps (`With-Trim` vs. `No-Trim` boundary ablation)**: Trimming stationary borders (`native_v251_trimmed`: `4.73°` active / `5.07°` full) accelerates early smoothing (`1,889 vs. 2,179°/s²` at `@4k`, `-13.3%`), whereas evaluating open-loop from `t = 0` on untrimmed test clips incurs a start-pose shift penalty. Disabling idle trimming in **`v2.6.2 No-Trim`** (`native_v251_notrim`: spike repair + zero-Nyquist smoothing without border trimming) eliminates **`96.5%`** of the full-span boundary shift (**`4.51°` full / `4.57°` active** vs. `4.49° / 4.55°` Raw). Keep a ~5-frame margin or disable head-idle trimming whenever your deployment waits motionless for a trigger.
 
-![Zero-injection native real SO-101 v2.4.4 3-seed benchmark](assets/so101-native-3seed-benchmark.png)
+*(Visual summary of the `v2.6.2 With-Trim` vs. `No-Trim` boundary ablation is shown in Panel B of the Real SO-101 figure above.)*
 
 ---
 
@@ -102,7 +104,7 @@ Measured identically (`4` episodes × `100` frames = `400` frames, `LeRobotDatas
   - `taptic_v244`: raw test all-18-DoF L1 `0.0591` (`clean-state 0.0581`: Franka EE `0.0287`, xHand 12-DoF `0.0728`).
   - **`taptic_v262` (`v2.6.2` zero-drop)**: raw test all-18-DoF L1 **`0.0576`** (`clean-state 0.0567`: Franka EE **`0.0283`**, xHand 12-DoF **`0.0709`**) — beating untouched `taptic_raw` across both raw and spike-cleaned test windows while patching all `87` real tactile force spikes with zero over-escalation on crisp `10 Hz` finger pinches.
 
-![Zero-injection real haptic TAPTIC v2.4.4 3-seed benchmark](assets/taptic-native-3seed-benchmark.png)
+![Zero-injection real tactile dexterous TAPTIC v2.6.2 spike audit and 3-seed held-out L1 breakdown](assets/taptic-real-v262-benchmark.png)
 
 ---
 
@@ -131,7 +133,7 @@ Measured identically (`4` episodes × `100` frames = `400` frames, `LeRobotDatas
   - **`v2.6.2` vs. `v2.4.4` (`SG w5,p2`)**: **`+5.42 pp` IoU** (`71.5% → 77.0%`, **two-sided Wilcoxon `p = 0.0276`**), **`+11.33 pp` `≥95%`** (`39.3% → 50.7%`, `p = 0.0430`), and **`-46.3%` lower rollout acceleration (`1,045.5 → 561.4`)**.
   - **`v2.6.2` vs. `Clean Oracle`**: Statistically matches Clean ceiling on IoU (`77.0% vs. 79.1%`, `p = 0.623` NS) and **edges Clean on `≥95%` high-precision completion (`50.7% vs. 48.7%`)** while running `-4.9%` smoother (`561.4 vs. 590.6`).
 
-![2D PushT v2.4.5 adaptive smoother ablation benchmark](assets/pusht-2d-benchmark.png)
+![2D PushT v2.6.2 3-seed learning curve, 150-rollout score cloud & 2x2 ablation](assets/pusht-2d-v262-benchmark.png)
 
 ---
 
@@ -147,6 +149,8 @@ To isolate pure repair-operator synergy from sample-size rescue, all four factor
 | **Full `v2.6.2` (`L=1, S=1`)** | **76.95%** | **50.7%** | **561.4 px/s²** | **46.7%** | **40.2%** | **30.9 rad/s²** |
 
 - **Super-additive synergy under strictly fixed sample size**: On both `DiffusionPolicy` (PushT: `+5.68 pp` IoU over Gate-Only, exceeding `+2.59 + 1.33 = +3.92 pp`, while slashing rollout acceleration `-62.9%` from `1,513.3 → 561.4 px/s²`) and `ACTPolicy` (ALOHA `@20k`: `46.7%`, outperforming every single-operator cell at `p ≤ 0.024`), combining causal excess-lag alignment with zero-Nyquist smoothing yields higher task accuracy and lower rollout jerk than either operator in isolation.
+
+![Zero-Nyquist FIR frequency response and empirical 50 Hz ALOHA joint velocity PSD](assets/nyquist-psd-v262.png)
 
 ---
 

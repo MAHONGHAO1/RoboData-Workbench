@@ -90,6 +90,8 @@ If you train ACT, Diffusion Policy, or VLA models, you have probably hit these f
 
 ## 2. What `v2.6.2` actually does for you
 
+![RoboData v2.6.2 Read-Only Embodied Data Curation & Repair Pipeline](docs/assets/robodata-v262-architecture.png)
+
 1. **Read 6 formats in pure Python + `1.94 s` 5,000-episode open**
    - Open RLDS without TensorFlow and ROS 1 `.bag` without ROS 1 (including sequential recovery of crashed unindexed bags). Dual-arm multi-topic ROS 2 `.mcap` aligns automatically to the primary camera clock.
    - Point "Scan Root" at nested OSS/drive folders and it groups every child dataset in `4.1 ms`. All 9 public HuggingFace datasets open under `0.5 s`; `5,000` dual-camera 14-DoF episodes / `200k` frames load in `1.94 s` (`22.9 MB` zero-copy arrays).
@@ -118,7 +120,9 @@ Deleting every flawed episode is the easy shortcut—until half an afternoon of 
 - **`77.0%` (`76.95% ± 4.47%`) IoU at `@20k`**: **`+19.9 pp` over drop-only (95% CI `13.9–25.8`, `p = 2.3e-10`)** and **`+12.5 pp` over raw dirty (`p = 1.5e-4`)**; pooled across all checkpoints (`N=600`) it leads drop-only by `+13.6 pp` (`p = 2.4e-16`).
 - High-precision pushes (IoU `≥95%`) rise from `18.7%` (drop-only) to **`50.7%` (`+32.0 pp`, `p = 1.2e-9`), edging past the clean-data oracle's `48.7%`**; rollout action acceleration drops **`-46.3%`** (`1,045.5 → 561.4`).
 
-### 2. 3D Bimanual ALOHA Cube Transfer · `v2.4.4` 5-Arm Suite (`ACTPolicy` · A100 `bf16` · 3 seeds × 20k steps)
+![2D PushT v2.6.2 3-seed learning curve, 150-rollout score cloud & 2x2 ablation](docs/assets/pusht-2d-v262-benchmark.png)
+
+### 2. 3D Bimanual ALOHA Cube Transfer · `v2.6.2` Multi-Arm Suite (`ACTPolicy` · A100 `bf16` · 3 seeds × 20k steps)
 
 This suite mixes **optical blur + flash occlusion**, **actuator stalls + joint-limit clipping**, **control lag**, and **teleop hand tremor** into 62 episodes and adds an explicit **Old 17-Rule Baseline** arm:
 
@@ -135,7 +139,9 @@ This suite mixes **optical blur + flash occlusion**, **actuator stalls + joint-l
 - **`v2.6.2` lifts 50 Hz bimanual lag recall from `4/8` to `8/8` (100%)**: `@20k` full transfer reaches **`46.7%`**, **`+14.0 pp` over drop-only (95% CI `6.0–22.0`, `p = 0.0010`)** and **`+15.3 pp` over raw dirty (`p = 0.0016`)**, while rollout acceleration drops to **`30.9 rad/s²`** (`24.8%` smoother than the old 17 rules and close to the clean oracle's `29.4`).
 - Adaptive zero-Nyquist smoothing cuts worst-case exported acceleration by **57×** (`0/40` flagged).
 
-![3D Bimanual ALOHA v2.4.4 5-arm 3-seed benchmark](docs/assets/aloha-3d-3seed-benchmark.png)
+![3D Bimanual ALOHA v2.6.2 3-seed transfer curve, 2x2 operator synergy & smoothness Pareto frontier](docs/assets/aloha-3d-v262-benchmark.png)
+
+![Zero-Nyquist FIR frequency response and empirical 50 Hz ALOHA joint velocity PSD](docs/assets/nyquist-psd-v262.png)
 
 ### 3. Real robots, haptics & export throughput
 
@@ -146,16 +152,12 @@ This suite mixes **optical blur + flash occlusion**, **actuator stalls + joint-l
 
 Full paired statistics (every checkpoint and evaluation window) and per-scenario tuning tips (e.g. how many buffer frames to keep when the robot must idle before a command, or when to toggle smoothing on dexterous hands) live in [the full cloud benchmark](docs/BENCHMARKS_CLOUD.md).
 
+![Real 6-DoF SO-101 v2.6.2 cohort excess-lag calibration and native trim-paradox ablation](docs/assets/so101-real-v262-benchmark.png)
+
+![Zero-injection real tactile dexterous TAPTIC v2.6.2 spike audit and 3-seed held-out L1 breakdown](docs/assets/taptic-real-v262-benchmark.png)
+
 <details>
-<summary>Expand: 2D PushT, Real SO-101 & TAPTIC charts, 12-second local QC benchmark & Colab notebooks</summary>
-
-![2D PushT v2.4.5 adaptive smoother ablation benchmark](docs/assets/pusht-2d-benchmark.png)
-
-![Real SO-101 Mixed v2.4.4 5-arm 3-seed benchmark](docs/assets/so101-mixed-3seed-benchmark.png)
-
-![Zero-injection native real SO-101 v2.4.4 3-seed benchmark](docs/assets/so101-native-3seed-benchmark.png)
-
-![Zero-injection real haptic TAPTIC v2.4.4 3-seed benchmark](docs/assets/taptic-native-3seed-benchmark.png)
+<summary>Expand: 12-second local QC benchmark table &amp; 5 reproducible Colab notebooks</summary>
 
 Reproduce the 6 new QC detectors locally in 12 s: `uv run --locked python scripts/bench_v220_qc_accuracy.py` ([full audit](docs/QC_BENCHMARK.md))
 
