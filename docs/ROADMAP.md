@@ -36,7 +36,20 @@ To stay fast, reliable, and framework-neutral:
 - **High-DoF (`>6`-DoF) Waveform Banks**: Clean bank selector (`J1–6`, `J7–12`, `J13–14`, etc.) for 14-DoF bimanual ALOHA, dexterous hands, and humanoids without truncating channels past dimension 6.
 - **Full Bilingual (`zh / en`) Diagnostics & Hardened Container Packaging**: Complete bilingual issue labels/remedies, pre-bundled wheel frontend assets (`_frontend_dist`), and out-of-the-box Linux Docker directory browsing with `ffmpeg` pre-installed.
 
-### `v2.5` (Next) — Collection-Time Watchdog & Declarative Dataset Mixtures
+### `v2.5` (Shipped) — Official MCP Server
+- Optional `robodata[mcp]` extension (`robodata mcp`) exposing 12 typed domain tools and 2 workflow prompts over `stdio` via FastMCP, covering 6-format probing, 23+1 QC, episode diagnosis, reversible recipe editing, custom rules, VLM pre-annotation, 3D trajectories, export, merge, and batch queues.
+- Protocol-level `readOnlyHint` / `destructiveHint` annotations and mandatory `confirm=true` on disk-writing actions.
+
+### `v2.6` (Shipped) — Obsidian Workstation UI, WebGL2 3D, Sync/Calibration & 50 Hz Lag Alignment
+- Resizable 3-pane Pro Workbench (`react-resizable-panels`) and interactive Three.js WebGL2 3D trajectories with clickable anomaly spheres, sharing the dark workstation palette with `RoboCollect Station`.
+- Read-only parsing and export passthrough of `meta/calibration.json` (camera intrinsics & Eye-to-Hand / Eye-in-Hand transforms with 3D frustum overlays) and `meta/sync_audit.jsonl`.
+- 50 Hz bimanual motion-weighted phase lag detection (zero-phase `[1, 2, 1]/4` pre-filter) and cohort-relative excess-lag alignment (`ALOHA` 5-frame lag recall `4/8 → 8/8`, `@20k` transfer `46.7%`).
+
+### `v2.7` (In `main`, upcoming release) — Pure-NumPy 4×4 Block-QA & 3×3 VLM Pre-Annotation
+- Extracted `robodata/studio/block_qa.py` (sequence ROC-AUC `97.90%`, frame AUC `99.19%`, `782.8 FPS` CPU scoring, blind 4-class Macro-F1 `87.59%`, `9/9` terminal freezes avoided) with zero new dependencies.
+- Extracted `robodata/studio/keyframe_sampler.py` for motion-inflection 3×3 keyframe grids (`+20.37 pp` Gemma / `+36.11 pp` Gemini aligned BF1 over uniform 3×3; decoupled CPU valley + VLM reaches `65.83% mIoU / 78.70% BF1`).
+
+### Next — Collection-Time Watchdog & Declarative Dataset Mixtures
 - **`robodata watch` Collection-Time Sentinel**: Zero-hardware-intrusion folder watcher that inspects each newly recorded episode within seconds of file close and surfaces live rig/operator yield alerts (camera freeze, servo stall, exposure drift).
 - **Declarative `mixture.yaml` Builder**: Blend multiple local capture sessions and public LeRobot / HDF5 / MCAP sets with task/quality weighting, unified camera/action remapping, and reproducible lineage manifests (`raw -> curated -> mixture`).
 - **Dataset Quality Scorecard & Badge (`robodata badge`)**: Generate verifiable Markdown / JSON quality scorecards for HuggingFace and GitHub dataset cards.

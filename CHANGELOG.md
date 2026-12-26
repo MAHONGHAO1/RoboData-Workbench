@@ -2,11 +2,11 @@
 
 本文件按「新增」「调整与优化」「修复」「移除」四栏记录每个版本的实际变动，未发生的栏目不列出。
 
-## 未发布（本地待推）
+## 未发布
 
 ### 新增
-- 纯 NumPy 4×4 分块视觉质检模块 `robodata/studio/block_qa.py`，三套公开真机 945 序列 ROC-AUC 95.25%、CPU 452.7 FPS，零新增第三方依赖。
-- 质量感知 3×3 VLM 关键帧拼图采样 `robodata/studio/keyframe_sampler.py`，已接入 `vlm_engine.py`、`router_vlm.py` 与 MCP `analysis_ops.py`；同等 Token 预算下阶段边界命中率较均匀九宫格提升 +13.89 pp（Gemma）/ +25.00 pp（Gemini）。
+- 纯 NumPy 4×4 分块视觉质检模块 `robodata/studio/block_qa.py`，在 945 条全帧无参考质检序列上达到序列 ROC-AUC `97.90%`、帧级 ROC-AUC `99.19%`、CPU `782.8 FPS`、盲测四类归因 Macro-F1 `87.59%`，避开全部 `9/9` 末端冻结，零新增第三方依赖。
+- 质量感知 3×3 VLM 关键帧拼图采样 `robodata/studio/keyframe_sampler.py`，已接入 `vlm_engine.py`、`router_vlm.py` 与 MCP `analysis_ops.py`；干净原片 `n=36` 同等九宫格预算下，对齐 BF1@0.5s 较均匀九宫格提升 `+20.37 pp`（Gemma-4-26B：`30.56% → 50.93%`）/ `+36.11 pp`（Gemini-3.1-Flash-Lite：`27.78% → 63.89%`）；CPU 定位 + VLM 语义分工达到 `65.83% mIoU / 78.70% BF1`。
 - 视觉质检与云端 VLM 实验附录（`docs/QC_BENCHMARK.md`、`docs/BENCHMARKS_CLOUD.md`）、6 张中英文对照图与回归单测 `tests/test_v270_block_qa_and_3x3_vlm.py`。
 
 ### 调整与优化

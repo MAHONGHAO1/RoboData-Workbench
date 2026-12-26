@@ -1,4 +1,4 @@
-# RoboData v2.4.1 Embodied QC Accuracy, Real-Data Audit & 5,000-Episode Scale Benchmark
+# RoboData v2.6.2 Embodied QC Accuracy, Block-QA Visual Screening & 5,000-Episode Scale Benchmark
 
 Reproduce locally in ~12 seconds (zero GPU, no ROS or TensorFlow required):
 
@@ -22,7 +22,7 @@ Every detector is evaluated against both positive fault injections and realistic
 | **`visual_occlusion_or_flash`** (Shock/Block) | 12 occluded-frame vs. 12 normal | 12 | **0** | 0 | **100.0%** | **100.0%** | **100.0%** | Exact occluded frame jump marker |
 
 ### Smoothness & Dataset-Level Toxicity Verification
-- **Geometry-Safe Savitzky-Golay Smooth (`smooth_configs`)**: On 10 high-frequency jitter trajectories, duration-invariant **SPARC** improved from **`-3.151` → `-2.439`** (`+0.713` average gain), while unit quaternions kept $\|q\| = 1.0 \pm 10^{-4}$ and binary gripper channels stayed bit-for-bit unchanged.
+- **Geometry-Safe Savitzky-Golay Smooth (`smooth_configs`)**: On 10 high-frequency jitter trajectories, duration-invariant **SPARC** improved from **`-3.151` → `-2.439`** (`+0.713` average gain), while unit quaternions kept `||q|| = 1.0 ± 1e-4` and binary gripper channels stayed bit-for-bit unchanged.
 - **State–Action Multi-Modal Conflict (`action_conflicts`)**: Positive opposing-direction pair flagged (`true`); parallel non-conflicting pair cleanly passed (`false`).
 
 ---
