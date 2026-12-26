@@ -19,7 +19,9 @@ from ..studio.robot_profiles import list_robot_profiles
 from ..studio.settings import load_settings, update_settings
 from ..studio.signal_remedies import apply_all_signal_remedies
 from ..studio.spatial_viz import extract_episode_trajectory_3d
+from ..studio.router_vlm import _replace_flagged_slots_qa
 from ..studio.vlm_engine import (
+    select_motion_inflection_indices,
     semantic_search_episodes,
     test_vlm_connection,
     vlm_auto_segment_episode,
@@ -126,16 +128,27 @@ def _sample_keyframes_for_vlm(
     session: Any,
     episode_index: int,
     camera: str | None,
+    *,
+    k: int = 9,
 ) -> tuple[list[bytes], list[int]]:
     with session._lock:
         ep = session.episodes.get(episode_index)
+        ep_data = session.episodes_cache.get(episode_index) or {}
         if ep is None:
             raise KeyError(f"Episode #{episode_index} not found")
         n = int(ep.get("row_count") or 0)
         cam = camera if (camera and camera in session.cameras) else (session.cameras[0] if session.cameras else None)
+        fps = float(getattr(session, "fps", 30.0) or 30.0)
+        state = ep_data.get("state")
+        action = ep_data.get("action")
     if not cam or n <= 0:
         return [], []
-    indices = list(range(n)) if n <= 4 else sorted({0, n // 3, (2 * n) // 3, n - 1})
+    if n <= k:
+        indices = list(range(n))
+    elif state is not None or action is not None:
+        indices = select_motion_inflection_indices(n, k=k, fps=fps, state=state, action=action)["indices"]
+    else:
+        indices = sorted({int(round(i * (n - 1) / max(1, k - 1))) for i in range(k)})
     fetcher = mgr.get_frame_jpeg if session.media_kind == "frames" else mgr.get_video_frame_jpeg
     frames: list[bytes] = []
     valid: list[int] = []
@@ -145,7 +158,7 @@ def _sample_keyframes_for_vlm(
             valid.append(fi)
         except (OSError, ValueError, KeyError, RuntimeError):
             continue
-    return frames, valid
+    return _replace_flagged_slots_qa(fetcher, session.session_id, episode_index, cam, frames, valid, 0, n - 1)
 
 
 def vlm_assistant_op(
@@ -184,6 +197,7 @@ def vlm_assistant_op(
         state_arr = cached.get("state")
         action_arr = cached.get("action")
         n_frames = int(ep.get("row_count") or 0)
+        fps = float(getattr(session, "fps", 30.0) or 30.0)
 
     if action == "auto_segment":
         res = vlm_auto_segment_episode(
@@ -194,6 +208,7 @@ def vlm_assistant_op(
             frame_jpegs=frames,
             frame_indices=indices,
             fallback_reason=fb_reason,
+            fps=fps,
         )
         return {"session_id": session.session_id, "episode_index": episode_index, **res}
 

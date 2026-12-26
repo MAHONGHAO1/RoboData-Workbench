@@ -1,9 +1,8 @@
-"""Pluggable OpenAI-compatible VLM Assistant with 2x2 keyframe montage, subtask auto-segmentation, semantic search & graceful offline fallback."""
+"""Pluggable OpenAI-compatible VLM Assistant with quality-aware 3x3 keyframe montage, subtask auto-segmentation, semantic search & offline fallback."""
 
 from __future__ import annotations
 
 import base64
-import io
 import json
 import math
 import os
@@ -12,13 +11,29 @@ import time
 from typing import Any
 
 import numpy as np
-from PIL import Image, ImageDraw
 import requests
 
 from .curation import normalize_segments
 from .fs import is_remote_browse_allowed
+from .keyframe_sampler import (
+    _resolve_grid_shape,
+    build_episode_montage_jpeg,
+    compute_lightweight_visual_embeddings,
+    select_motion_inflection_indices,
+)
 from .metrics import effective_episode_score_and_grade, episode_min_stream_frames
 from .settings import load_settings, validate_vlm_base_url, verify_resolved_vlm_host
+
+__all__ = [
+    "compute_lightweight_visual_embeddings",
+    "select_motion_inflection_indices",
+    "build_episode_montage_jpeg",
+    "semantic_search_episodes",
+    "test_vlm_connection",
+    "vlm_auto_segment_episode",
+    "vlm_runtime_config",
+    "vlm_triage_episode",
+]
 
 MAX_VLM_RESPONSE_BYTES = 1_048_576  # 1 MiB response cap
 MAX_VLM_SEGMENTS = 16
@@ -47,40 +62,6 @@ def vlm_runtime_config(cfg: dict[str, Any] | None = None) -> tuple[bool, str, st
     api_key = str(settings.get("vlm_api_key") or "").strip() or str(os.environ.get("VLM_API_KEY") or "").strip()
     ready = bool(enabled and base_url and model)
     return ready, base_url, model, api_key
-
-
-def build_episode_montage_jpeg(
-    frame_jpegs: list[bytes],
-    frame_indices: list[int],
-    *,
-    tile_w: int = 320,
-    tile_h: int = 240,
-) -> bytes:
-    """Compose up to 4 valid keyframes into a single compact 2x2 labeled JPEG montage (rejects 0 valid tiles)."""
-    canvas = Image.new("RGB", (tile_w * 2, tile_h * 2), (15, 23, 42))
-    draw = ImageDraw.Draw(canvas)
-    positions = [(0, 0), (tile_w, 0), (0, tile_h), (tile_w, tile_h)]
-    valid_count = 0
-    for idx in range(min(4, len(frame_jpegs))):
-        ox, oy = positions[idx]
-        raw = frame_jpegs[idx]
-        if not raw:
-            continue
-        try:
-            with Image.open(io.BytesIO(raw)) as im:
-                rgb = im.convert("RGB").resize((tile_w, tile_h), Image.Resampling.BILINEAR)
-                canvas.paste(rgb, (ox, oy))
-        except (OSError, ValueError, Image.DecompressionBombError):
-            continue
-        valid_count += 1
-        f_num = frame_indices[idx] if idx < len(frame_indices) else idx
-        draw.rectangle([ox + 6, oy + 6, ox + 66, oy + 26], fill=(15, 23, 42))
-        draw.text((ox + 12, oy + 10), f"#{f_num}", fill=(248, 250, 252))
-    if valid_count == 0:
-        raise ValueError("未能解码任何有效关键帧，无法生成 VLM 拼图")
-    out = io.BytesIO()
-    canvas.save(out, format="JPEG", quality=80)
-    return out.getvalue()
 
 
 def _extract_json_object(text: str) -> dict[str, Any]:
@@ -253,8 +234,9 @@ def vlm_triage_episode(
     frame_indices: list[int],
     cfg: dict[str, Any] | None = None,
     fallback_reason: str | None = None,
+    grid_shape: tuple[int, int] | None = None,
 ) -> dict[str, Any]:
-    """Run visual outcome verification via VLM 2x2 montage, or fall back cleanly offline."""
+    """Run visual outcome verification via VLM keyframe montage (3x3 default for >4 frames), or fall back offline."""
     ready, base_url, model, api_key = vlm_runtime_config(cfg)
     if not ready or not frame_jpegs:
         out = _offline_triage(ep_summary, task)
@@ -262,8 +244,9 @@ def vlm_triage_episode(
             out["fallback_reason"] = fallback_reason
         return out
 
+    rows, cols = _resolve_grid_shape(len(frame_jpegs), grid_shape)
     try:
-        montage = build_episode_montage_jpeg(frame_jpegs, frame_indices)
+        montage = build_episode_montage_jpeg(frame_jpegs, frame_indices, grid_shape=(rows, cols))
     except ValueError:
         out = _offline_triage(ep_summary, task)
         out["fallback_reason"] = fallback_reason or "关键帧图片损坏，已自动降级为离线运动学复核"
@@ -285,7 +268,7 @@ def vlm_triage_episode(
             {
                 "role": "user",
                 "content": [
-                    {"type": "text", "text": f"2x2 chronological keyframes {frame_indices}. Intended task label: {safe_task}"},
+                    {"type": "text", "text": f"{rows}x{cols} chronological keyframes {frame_indices}. Intended task label: {safe_task}"},
                     {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
                 ],
             },
@@ -322,36 +305,43 @@ def _offline_auto_segments(
     action: np.ndarray | None,
     n_frames: int,
     base_task: str,
+    *,
+    fps: float = 30.0,
 ) -> list[dict[str, Any]]:
     if n_frames <= 0:
         return []
     if n_frames < 12:
         return [{"start": 0, "end": n_frames - 1, "task": base_task}]
 
-    def _valid_2d(m: np.ndarray | None) -> bool:
-        return m is not None and m.ndim == 2 and m.shape[0] == n_frames and m.shape[1] >= 1
-
-    mat = state if _valid_2d(state) else (action if _valid_2d(action) else None)
-    cuts: list[int] = []
-    if mat is not None:
-        arr = np.nan_to_num(mat.astype(np.float64), nan=0.0, posinf=0.0, neginf=0.0)
-        vel = np.linalg.norm(np.diff(arr, axis=0), axis=1)
-        lo, hi = max(3, int(n_frames * 0.2)), min(n_frames - 4, int(n_frames * 0.8))
-        if hi > lo + 4:
-            cuts = [lo + int(np.argmin(vel[lo:hi]))]
+    has_kin = any(
+        m is not None and m.ndim == 2 and m.shape[0] == n_frames and m.shape[1] >= 1
+        for m in (state, action)
+    )
+    if has_kin and n_frames >= 16:
+        res = select_motion_inflection_indices(n_frames, k=9, fps=fps, state=state, action=action)
+        cuts = sorted({c for c in res["heuristic_cuts"] if 1 <= c < n_frames - 1})
+    else:
+        cuts = [n_frames // 3, (2 * n_frames) // 3]
     if not cuts:
         cuts = [n_frames // 3, (2 * n_frames) // 3]
 
     if len(cuts) == 1:
         raw = [
-            {"start": 0, "end": cuts[0], "task": f"{base_task} — 阶段 1 (Approach & Grasp)"},
-            {"start": cuts[0] + 1, "end": n_frames - 1, "task": f"{base_task} — 阶段 2 (Move & Place)"},
+            {"start": 0, "end": cuts[0] - 1, "task": f"{base_task} — 阶段 1 (Approach & Grasp)"},
+            {"start": cuts[0], "end": n_frames - 1, "task": f"{base_task} — 阶段 2 (Move & Place)"},
+        ]
+    elif len(cuts) == 2:
+        raw = [
+            {"start": 0, "end": cuts[0] - 1, "task": f"{base_task} — 阶段 1 (Approach)"},
+            {"start": cuts[0], "end": cuts[1] - 1, "task": f"{base_task} — 阶段 2 (Interact)"},
+            {"start": cuts[1], "end": n_frames - 1, "task": f"{base_task} — 阶段 3 (Place & Release)"},
         ]
     else:
         raw = [
-            {"start": 0, "end": cuts[0], "task": f"{base_task} — 阶段 1 (Approach)"},
-            {"start": cuts[0] + 1, "end": cuts[1], "task": f"{base_task} — 阶段 2 (Interact)"},
-            {"start": cuts[1] + 1, "end": n_frames - 1, "task": f"{base_task} — 阶段 3 (Place & Release)"},
+            {"start": 0, "end": cuts[0] - 1, "task": f"{base_task} — 阶段 1 (Approach)"},
+            {"start": cuts[0], "end": cuts[1] - 1, "task": f"{base_task} — 阶段 2 (Grasp & Transport)"},
+            {"start": cuts[1], "end": cuts[2] - 1, "task": f"{base_task} — 阶段 3 (Place & Release)"},
+            {"start": cuts[2], "end": n_frames - 1, "task": f"{base_task} — 阶段 4 (Retract)"},
         ]
     return normalize_segments(raw, n_frames, default_task=base_task)
 
@@ -366,27 +356,30 @@ def vlm_auto_segment_episode(
     frame_indices: list[int],
     cfg: dict[str, Any] | None = None,
     fallback_reason: str | None = None,
+    grid_shape: tuple[int, int] | None = None,
+    fps: float = 30.0,
 ) -> dict[str, Any]:
-    """Propose non-destructive subtask segments via VLM montage or offline kinematics fallback."""
+    """Propose non-destructive subtask segments via VLM montage or motion-valley heuristic fallback."""
     ready, base_url, model, api_key = vlm_runtime_config(cfg)
     if not ready or not frame_jpegs or n_frames < 6:
         out: dict[str, Any] = {
             "mode": "offline_heuristic",
             "model": "offline-kinematics",
-            "segments": _offline_auto_segments(state, action, n_frames, base_task),
+            "segments": _offline_auto_segments(state, action, n_frames, base_task, fps=fps),
         }
         if fallback_reason:
             out["fallback_reason"] = fallback_reason
         return out
 
+    rows, cols = _resolve_grid_shape(len(frame_jpegs), grid_shape)
     try:
-        montage = build_episode_montage_jpeg(frame_jpegs, frame_indices)
+        montage = build_episode_montage_jpeg(frame_jpegs, frame_indices, grid_shape=(rows, cols))
     except ValueError:
         return {
             "mode": "offline_heuristic",
             "model": "offline-kinematics",
             "fallback_reason": fallback_reason or "关键帧图片损坏，已自动降级为离线运动学分段",
-            "segments": _offline_auto_segments(state, action, n_frames, base_task),
+            "segments": _offline_auto_segments(state, action, n_frames, base_task, fps=fps),
         }
 
     b64 = base64.b64encode(montage).decode("ascii")
@@ -406,7 +399,7 @@ def vlm_auto_segment_episode(
                 "content": [
                     {
                         "type": "text",
-                        "text": f"2x2 keyframes {frame_indices}, total frame range 0..{n_frames - 1}. Task label: {safe_task}",
+                        "text": f"{rows}x{cols} chronological keyframes {frame_indices}, total frame range 0..{n_frames - 1}. Task label: {safe_task}",
                     },
                     {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
                 ],

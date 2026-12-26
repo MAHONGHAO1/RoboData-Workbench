@@ -14,7 +14,19 @@ import av
 import numpy as np
 from PIL import Image
 
+from .block_qa import BlockQAConfig, DEFAULT_BLOCK_QA_CONFIG, evaluate_block_qa_gate
 from .logging_utils import get_studio_logger
+
+__all__ = [
+    "BlockQAConfig",
+    "DEFAULT_BLOCK_QA_CONFIG",
+    "VISUAL_RULE_LABELS",
+    "compute_frame_visual_metrics",
+    "downsample_gray_64x36",
+    "evaluate_block_qa_gate",
+    "evaluate_visual_sequence",
+    "run_deep_visual_audit_episode",
+]
 
 logger = get_studio_logger(__name__)
 
@@ -78,6 +90,50 @@ def _profile_visual_thresholds(profile: str) -> dict[str, float]:
     return {"abs_blur": 14.0, "rel_blur": 0.22, "over": 0.42, "under": 0.65, "luma_jump": 55.0}
 
 
+def _merge_block_qa_into_sequence(
+    sampled: list[tuple[int, np.ndarray]],
+    timeline: list[dict[str, Any]],
+    *,
+    fps: float,
+) -> tuple[list[int], list[int], list[int], list[int], float | None, str, list[int]]:
+    """Run relative Block-QA over uniform-shape frames and map hits back to episode frame indices."""
+    if len(sampled) < 4:
+        return [], [], [], [], None, "clean", [int(f) for f, _ in sampled]
+    shapes = {g.shape for _, g in sampled}
+    if len(shapes) != 1:
+        return [], [], [], [], None, "clean", [int(f) for f, _ in sampled]
+    h, w = next(iter(shapes))
+    if h < 16 or w < 16:
+        return [], [], [], [], None, "clean", [int(f) for f, _ in sampled]
+
+    idxs = [int(f) for f, _ in sampled]
+    diffs = [idxs[i + 1] - idxs[i] for i in range(len(idxs) - 1) if idxs[i + 1] > idxs[i]]
+    med_step = float(np.median(diffs)) if diffs else 1.0
+    check_freeze = med_step <= 3.0
+    eff_fps = max(1.0, float(fps) / max(1.0, med_step))
+
+    bqa = evaluate_block_qa_gate([g for _, g in sampled], fps=eff_fps, check_freeze=check_freeze)
+    bqa_blur: list[int] = []
+    bqa_exp: list[int] = []
+    bqa_occ: list[int] = []
+    bqa_frz: list[int] = []
+    for pos, row in enumerate(timeline):
+        b_row = bqa["timeline"][pos]
+        row["block_qa_score"] = b_row["anomaly_score"]
+        f_idx = idxs[pos]
+        for flag in b_row["flags"]:
+            if flag == "motion_blur":
+                bqa_blur.append(f_idx)
+            elif flag == "exposure_drift":
+                bqa_exp.append(f_idx)
+            elif flag == "near_lens_occlusion":
+                bqa_occ.append(f_idx)
+            elif flag == "blackout_freeze":
+                bqa_frz.append(f_idx)
+    clean_ep = [idxs[pos] for pos in bqa["clean_indices"]]
+    return bqa_blur, bqa_exp, bqa_occ, bqa_frz, float(bqa["seq_score"]), str(bqa["dominant_defect"]), clean_ep
+
+
 def evaluate_visual_sequence(
     sampled: list[tuple[int, np.ndarray]],
     *,
@@ -91,7 +147,11 @@ def evaluate_visual_sequence(
         "blur_frames": [],
         "exposure_frames": [],
         "occlusion_frames": [],
+        "freeze_frames": [],
         "sharpness_median": None,
+        "block_qa_score": None,
+        "dominant_defect": "clean",
+        "clean_indices": [],
         "timeline": [],
     }
     if not sampled:
@@ -151,10 +211,16 @@ def evaluate_visual_sequence(
                 occlusion_frames.append(f_idx)
                 row["flags"].append("occlusion_or_flash")
 
+    bqa_blur, bqa_exp, bqa_occ, bqa_frz, bqa_seq_score, bqa_dom, clean_ep = _merge_block_qa_into_sequence(
+        sampled,
+        timeline,
+        fps=safe_fps,
+    )
+
     issues: list[dict[str, Any]] = []
     min_persist = max(2, int(len(non_black) * 0.35))
-    all_blur = sorted(set(blur_frames + sudden_blur_frames))
-    if len(blur_frames) >= min_persist or len(sudden_blur_frames) >= 2:
+    all_blur = sorted(set(blur_frames + sudden_blur_frames + bqa_blur))
+    if len(blur_frames) >= min_persist or len(sudden_blur_frames) >= 2 or len(bqa_blur) >= 2:
         first_f = all_blur[0]
         issues.append({
             "rule": "visual_blur",
@@ -168,38 +234,44 @@ def evaluate_visual_sequence(
     else:
         all_blur = []
 
-    if len(exposure_frames) >= min_persist:
-        first_e = exposure_frames[0]
+    all_exposure = sorted(set(exposure_frames + bqa_exp))
+    if len(exposure_frames) >= min_persist or len(bqa_exp) >= 2:
+        first_e = all_exposure[0]
         issues.append({
             "rule": "visual_exposure",
             "label": VISUAL_RULE_LABELS["visual_exposure"],
             "severity": "warning",
-            "message": f"相机 {camera_name} 存在严重过曝或欠曝（命中 {len(exposure_frames)}/{len(non_black)} 帧，首个在第 {first_e} 帧）",
+            "message": f"相机 {camera_name} 存在严重过曝或欠曝（命中 {len(all_exposure)}/{len(non_black)} 帧，首个在第 {first_e} 帧）",
             "frame_index": first_e,
             "timestamp": round(float(first_e / safe_fps), 4),
-            "evidence": {"camera": camera_name, "frames": exposure_frames[:16]},
+            "evidence": {"camera": camera_name, "frames": all_exposure[:16]},
         })
     else:
-        exposure_frames = []
+        all_exposure = []
 
-    if occlusion_frames:
-        first_o = occlusion_frames[0]
+    all_occlusion = sorted(set(occlusion_frames + bqa_occ))
+    if all_occlusion:
+        first_o = all_occlusion[0]
         issues.append({
             "rule": "visual_occlusion_or_flash",
             "label": VISUAL_RULE_LABELS["visual_occlusion_or_flash"],
             "severity": "warning",
-            "message": f"相机 {camera_name} 疑似瞬间镜头遮挡或光照骤变（命中 {len(occlusion_frames)} 处，首个在第 {first_o} 帧）",
+            "message": f"相机 {camera_name} 疑似瞬间镜头遮挡或光照骤变（命中 {len(all_occlusion)} 处，首个在第 {first_o} 帧）",
             "frame_index": first_o,
             "timestamp": round(float(first_o / safe_fps), 4),
-            "evidence": {"camera": camera_name, "frames": occlusion_frames[:16]},
+            "evidence": {"camera": camera_name, "frames": all_occlusion[:16]},
         })
 
     return {
         "issues": issues,
         "blur_frames": all_blur,
-        "exposure_frames": exposure_frames,
-        "occlusion_frames": occlusion_frames,
+        "exposure_frames": all_exposure,
+        "occlusion_frames": all_occlusion,
+        "freeze_frames": sorted(set(bqa_frz)),
         "sharpness_median": round(med_sharp, 2),
+        "block_qa_score": bqa_seq_score,
+        "dominant_defect": bqa_dom,
+        "clean_indices": clean_ep,
         "timeline": timeline,
     }
 
@@ -335,9 +407,12 @@ def run_deep_visual_audit_episode(
         per_camera[cam] = {
             "sampled_frames": len(sampled),
             "sharpness_median": res["sharpness_median"],
+            "block_qa_score": res.get("block_qa_score"),
+            "dominant_defect": res.get("dominant_defect"),
             "blur_frames": res["blur_frames"],
             "exposure_frames": res["exposure_frames"],
             "occlusion_frames": res["occlusion_frames"],
+            "freeze_frames": res.get("freeze_frames", []),
             "timeline": res["timeline"],
         }
         all_issues.extend(res["issues"])

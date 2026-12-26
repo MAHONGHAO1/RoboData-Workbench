@@ -1,7 +1,6 @@
-<!-- Copywriting note: Lead with strengths and measured numbers. State scope once, in the closing 'Where it fits' section. Do not use self-labels like honest/candid/坦诚/老实/不宣称; keep non-significant or unfavorable results in docs/BENCHMARKS_CLOUD.md, not on the first screen. -->
 # RoboData
 
-**Don't burn a night of GPU time only to find bad robot demos hiding in your folder.**
+**Catch and repair bad robot demos locally before burning a night of GPU time.**
 
 [简体中文（默认）](README.md) | **English**
 
@@ -11,31 +10,29 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Interactive Showcase](https://img.shields.io/badge/interactive-mahonghao1.github.io%2Frobodata-c43c1c.svg)](https://mahonghao1.github.io/robodata/)
 
-I built RoboData (`v2.6.2`) after losing too many imitation-learning runs to quiet teleoperation data bugs—now with 50 Hz bimanual motion-weighted lag detection & cohort-relative excess-shift alignment, read-only `meta/calibration.json` & `meta/sync_audit.jsonl` inspection, and Three.js 3D calibrated camera frustums.
+I built RoboData (`v2.6.2`) as a local, open-source workbench for embodied AI dataset curation, signal repair, and VLM pre-annotation. It floats frozen cameras, blurry frames, sensor spikes, control lag, and dead borders to the top, repairs salvageable runs with physical math, and exports clean datasets through zero-copy hardlinks.
 
-When you finish recording a few hundred real-robot episodes, a handful almost always hide frozen cameras, blurry frames, 1-frame sensor spikes, state–action lag, or half a minute of dead air before the arm moves. And when you merge two days of LeRobot logs, MP4 timestamp seams love to blow up training.
+Source folders open read-only; edits live in a tiny `recipe.json`. It now ships with pure-NumPy **4×4 Block-QA visual quality screening** and **quality-aware 3×3 VLM keyframe sampling** with zero extra third-party dependencies. Try the browser sandbox on the [interactive showcase](https://mahonghao1.github.io/robodata/).
 
-RoboData runs locally and **never modifies your source files**—it surfaces the worst episodes first, repairs what can be safely saved using physical/geometric math, lets you review at 4×/5× across cameras, and exports clean datasets via zero-copy hardlinks. Want to see how the scorer behaves before installing? Try the [interactive showcase](https://mahonghao1.github.io/robodata/) right in your browser.
+![RoboData Studio dark workstation and Three.js 3D trajectory workflow](docs/assets/robodata-studio-demo.gif)
+*12-second capture: 4-step wizard opens bundled real SO-101 dual-cam data → 23 checks rank bad runs first → switch to 3-pane Pro Workbench → click the anomaly sphere inside the Three.js 3D trajectory to jump to the spike frame → sync playback and adopt auto-trim.*
 
-![RoboData Studio v2.6.0 dark workstation and Three.js 3D trajectory workflow](docs/assets/robodata-studio-demo.gif)
-*12-second clip: dark obsidian 4-step wizard opens bundled real SO-101 dual-cam data → 23 checks float bad episodes first → switch to resizable 3-pane Pro Workbench → click the glowing crimson `#101` anomaly sphere inside the Three.js WebGL2 3D trajectory to jump straight to the spike frame → sync video/waveforms & apply auto-trim.*
-
-![3D Bimanual ALOHA 2x2 closed-loop rollout comparison (v2.4.4, pose #1034)](docs/assets/aloha-3d-2x2-v244.gif)
-*Same held-out scene (`#1034`, official LeRobot `ACTPolicy` @ 20k): top row raw dirty and the old 17-rule baseline both fail (`r=1`); bottom row RoboData `v2.4.4` zero-label rescue and the clean oracle both complete the bimanual handover (`r=4`).*
+![3D Bimanual ALOHA 2x2 closed-loop rollout comparison](docs/assets/aloha-3d-2x2-v244.gif)
+*Held-out pose `#1034`, official `ACTPolicy` @ 20k steps: top row raw dirty and the old 17-rule baseline both fail handover; bottom row RoboData auto-clean and the clean oracle both complete bimanual cube transfer.*
 
 ```bash
-# Recommended: isolated install so it never touches your ROS 2 / PyTorch / numpy 1.26 env
-uv tool install "robodata-workbench[all]"   # or: pipx install "robodata-workbench[all]"
-robodata open demo                          # open the bundled 2.16 MB real SO-101 sample offline
-robodata open /path/to/data                 # open your own folder read-only (source files untouched)
-robodata mcp                                # optional: launch the official stdio MCP server for Claude Desktop / Cursor / Antigravity
-robodata desktop-shortcut                   # optional: zero-console desktop icon that opens a standalone app window
+# Isolated install so existing ROS 2 / PyTorch environments stay untouched
+uv tool install "robodata-workbench[all]"   # or pipx install "robodata-workbench[all]"
+robodata open demo                          # offline 2.16 MB real SO-101 dual-cam sample
+robodata open /path/to/data                 # open any local folder read-only
+robodata mcp                                # optional stdio MCP server for AI agents
+robodata desktop-shortcut                   # optional standalone desktop app shortcut
 ```
 
 <details>
-<summary>AI Agent MCP config, pip install, multi-day safe merge, double-click launchers, and clean upgrade</summary>
+<summary>MCP config, pip install, safe multi-day merge, and launchers</summary>
 
-Connect Claude Desktop, Cursor, or Antigravity directly to `robodata mcp` (12 typed domain tools covering 6-format detection, 23+1 QC + toxicity insights, episode diagnosis, non-destructive recipe edits, custom rules, VLM triage/search with offline fallback, 3D trajectory & asset catalog, and confirmed export/merge; all disk writes require `confirm=True`):
+Connect Claude Desktop, Cursor, or Antigravity to `robodata mcp` for 12 typed domain tools covering 6-format detection, 23+1 QC insights, episode diagnosis, recipe edits, custom rules, 3×3 VLM pre-annotation & search, 3D trajectories, and confirmed export/merge:
 
 ```json
 {
@@ -45,13 +42,13 @@ Connect Claude Desktop, Cursor, or Antigravity directly to `robodata mcp` (12 ty
 }
 ```
 
-Compatible with `numpy>=1.26,<3` and `pyarrow>=16,<26` (CI covers Python 3.10 + `numpy 1.26` floor):
+Compatible with `numpy>=1.26,<3` and `pyarrow>=16,<26`:
 
 ```bash
 pip install "robodata-workbench[all]"
 ```
 
-Merge multi-day LeRobot logs without hitting `lerobot#5576` / `#3177` timestamp crashes:
+Merge multi-day LeRobot datasets without hitting `lerobot#5576` / `#3177` timestamp crashes:
 
 ```bash
 robodata merge ./day1_am ./day2_pm -o ./merged_v3 \
@@ -59,139 +56,166 @@ robodata merge ./day1_am ./day2_pm -o ./merged_v3 \
   --min-frames 16 --val-ratio 0.1
 ```
 
-- `pip install robodata-workbench` — CLI quality gate only
-- `pip install "robodata-workbench[web]"` — CLI + browser workbench (no Node.js needed)
+- `pip install robodata-workbench` — CLI quality gate
+- `pip install "robodata-workbench[web]"` — CLI + browser workbench
 - `pip install "robodata-workbench[formats]"` — pure-Python `h5py`, `mcap`, `mcap-ros2-support`
-- `launchers/` includes double-click launchers for Windows (`.bat`) and macOS (`.command`) that launch a chromeless standalone app window with zero console box and clean 15s auto-shutdown on close (also available via `robodata open --app`)
-- `pip install --upgrade --force-reinstall --no-cache-dir "robodata-workbench[all]"` — clean upgrade (keeps `exports/`)
+- `launchers/` provides Windows `.bat` and macOS `.command` launchers; terminals can also run `robodata open --app`
+- `pip install --upgrade --force-reinstall --no-cache-dir "robodata-workbench[all]"` — upgrade while keeping `exports/`
 
 </details>
 
 ---
 
-## 1. Why ad-hoc scripts and existing viewers fall short
+## 1. Why ad-hoc scripts and basic viewers fall short
 
-If you train ACT, Diffusion Policy, or VLA models, you have probably hit these four walls:
+Teams training ACT, Diffusion Policy, or VLA models keep hitting four bottlenecks:
 
-1. **Inspecting logs shouldn't wreck your training box:** Data arrives as LeRobot v2/v3, HuggingFace repos, HDF5, RLDS, ROS 2 `.mcap`, or legacy ROS 1 `.bag`. Installing TensorFlow or ROS 1 just to inspect a folder routinely breaks pinned PyTorch / CUDA / ROS 2 environments.
-2. **Real teleop is too expensive to throw away on a 1-frame glitch:** Dropping an entire episode because one encoder spiked or one camera ended two frames early throws away 98% good data.
-3. **Valid files still poison policies:** Logs that pass schema checks still hide control lag, actuator stalls, blurry/occluded cameras, failed grasps, and multi-modal action conflicts—burning hours of GPU time before you discover the arm just freezes.
-4. **Multi-day merges crash on MP4 time bases:** Naive concatenation of Monday and Tuesday videos triggers `FrameTimestampError` right at the seam.
+1. **Inspecting logs shouldn't break training envs:** Installing TensorFlow or ROS 1 just to open RLDS or `.bag` folders collides with pinned PyTorch / CUDA stacks.
+2. **Whole-episode dropping wastes expensive teleop:** Dropping an episode over a 1-frame spike or 2-frame camera shortfall discards 98% valid data.
+3. **Schema-valid files still poison policies:** Control lag, actuator stalls, optical blur, occlusion, failed grasps, and multi-modal action conflicts hide inside valid Parquet and MP4 files.
+4. **Multi-day merges crash on time-base seams:** Naive concatenation triggers `FrameTimestampError` whenever two sessions differ slightly in MP4 timing.
 
-| | Foxglove / Rerun | Ad-hoc Scripts | Official LeRobot CLI | Cloud Platforms | **RoboData (MIT)** |
+| Dimension | Foxglove / Rerun | Ad-hoc Scripts | LeRobot CLI | Cloud Platforms | **RoboData · MIT** |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Where data lives** | Local | Local | Local | Multi-GB upload | **100% local, strictly read-only** |
+| **Data location** | Local | Local | Local | Cloud upload | **Local, read-only** |
 | **Formats** | Logs / MCAP | One-off per rig | LeRobot only | Vendor-locked | **LeRobot v2/v3, HF, HDF5, RLDS, MCAP, ROS 1 bag** |
-| **Embodied QC** | Visual playback only | Fragile thresholds | Basic schema check | Basic web player | **23 physics/vision checks + action conflict + 2D coverage** |
-| **Handling bad frames** | View-only | Usually drops whole ep | Drops whole ep | Manual review | **SLERP spike fix + lag align + geo smooth + k-NN triage** |
-| **Merge & export** | N/A | Error-prone concat | Hits `#5576/#3177` | Platform export | **Hardlinked shard merge + multi-core v3/v2.1/HDF5 + CI gate** |
+| **Embodied QC** | Playback only | Fragile thresholds | Schema checks | Basic player | **23 physics + Block-QA visual checks, conflicts, coverage** |
+| **Bad frames** | View-only | Drops whole ep | Drops whole ep | Manual redo | **SLERP fix + lag align + zero-Nyquist smooth + k-NN triage** |
+| **Merge & export** | N/A | Error-prone | Hits `#5576` | Platform export | **Hardlinked shards + multi-core export + CI gate** |
 
 ---
 
-## 2. What `v2.6.2` actually does for you
+## 2. Core capabilities
 
-![RoboData v2.6.2 Read-Only Embodied Data Curation & Repair Pipeline](docs/assets/robodata-v262-architecture.png)
+![RoboData Read-Only Embodied Data Curation & Repair Pipeline](docs/assets/robodata-v262-architecture.png)
 
-1. **Read 6 formats in pure Python + `1.94 s` 5,000-episode open**
-   - Open RLDS without TensorFlow and ROS 1 `.bag` without ROS 1 (including sequential recovery of crashed unindexed bags). Dual-arm multi-topic ROS 2 `.mcap` aligns automatically to the primary camera clock.
-   - Point "Scan Root" at nested OSS/drive folders and it groups every child dataset in `4.1 ms`. All 9 public HuggingFace datasets open under `0.5 s`; `5,000` dual-camera 14-DoF episodes / `200k` frames load in `1.94 s` (`22.9 MB` zero-copy arrays).
-2. **23 physics & vision checks + zero-code custom rules**
-   - Covers schema/timestamps, **state–action control lag** (auto-detects position vs. delta action space, and recognizes a cohort-wide `2–4` frame inherent servo lag as an informational blue badge instead of falsely penalizing every run), **actuator stalls**, **joint limit clipping** (presets for SO-101/ALOHA/Piper/Franka), **SPARC/LDJ smoothness**, **blur/exposure/occlusion**, **multi-modal action conflicts**, and an **8×8 2D workspace coverage heatmap**.
-   - Define your own acceptance criteria in the browser (min duration, required cameras, joint bounds) and share them as plain safe JSON—no custom code execution.
-   - Peer k-NN triage floats likely failed grasps and early aborts to the top—**never auto-deleting a single episode without your say.**
-3. **Reversible repairs, curve overlays & lightweight team handoff**
-   - Every trim and fix lives in a tiny `recipe.json` while originals stay read-only. Spike repair respects channel math: hemisphere-aligned SLERP for quaternions, shortest-arc unwrapping for Euler angles, and zero fake `0.5` states on binary grippers—with a toggleable Before/After overlay on the 60 fps waveform.
-   - Includes one-click lag alignment, geometry-preserving smoothing, smooth 4×/5× multi-cam playback, a resizable 3-pane Pro Workbench with an interactive **Three.js WebGL2 3D spatial trajectory** (orbit/zoom + clickable crimson anomaly spheres synced to frames), optional VLM helper (offline fallback with zero API keys), conflict-protected team recipe handoff, and a unified dark workstation design language shared with our upstream collector **[RoboCollect Station v0.4.0](https://github.com/MAHONGHAO1/RoboCollect-Station)**.
-4. **Zero-copy `~0.2 s` export & crash-free multi-day merges**
-   - Logical LeRobot v3.0 export finishes in `~0.2 s` via video hardlinks (even when Parquet is rewritten for lag alignment or smoothing).
-   - Multi-core parallel export to **LeRobot v3.0, v2.1, ALOHA HDF5, and Parquet** (`3.12×` faster HDF5 and `2.22×` faster v2.1 on 16 cores); `robodata merge` defaults to `safe_sharded` hardlinked shards with camera remapping and fresh `meta/stats.json`.
-5. **Auditable HTML reports & GitHub Action CI gate**
-   - Generate standalone HTML / Markdown / JSON acceptance reports or drop the built-in GitHub Action (`junit` / `sarif`) straight into CI.
+1. **Pure-Python 6-format reader, `1.94 s` 5,000-episode open**
+   Reads RLDS without TensorFlow and ROS 1 `.bag` without ROS 1, including crashed unindexed bags. Multi-topic dual-arm `.mcap` aligns to the primary camera clock. Nested root scanning runs in `4.1 ms`; 9 public HuggingFace sets open under `0.5 s`; `5,000` dual-cam 14-DoF episodes load in `1.94 s` with `22.9 MB` zero-copy arrays.
+2. **23 physics checks & pure-NumPy 4×4 Block-QA**
+   Covers timestamps, blackouts, freezes, state–action control lag, actuator stalls, joint-limit clipping, SPARC/LDJ smoothness, multi-modal conflicts, and 8×8 workspace coverage. Active-tile Block-QA separates desktop texture drift from local defocus occlusion, motion blur, exposure drift, and buffer freeze. Custom rules export as plain JSON, and k-NN peer triage ranks likely failed grasps first for human review.
+3. **Quality-aware 3×3 VLM pre-annotation & reversible repair**
+   The built-in VLM assistant samples 9 motion-inflection frames into a 3×3 grid, swapping flagged tiles for clean nearby frames. Offline mode falls back to motion-valley segmentation and bilingual search; OpenAI-compatible endpoints work with local Ollama or cloud VLMs. Edits live in `recipe.json` using hemisphere-aligned SLERP, shortest-arc Euler unwrapping, binary gripper protection, waveform overlays, and Three.js 3D trajectory jumping.
+4. **Zero-copy export & crash-free merges**
+   Hardlinked LeRobot v3.0 export completes in `~0.2 s`. Multi-core export runs `3.12×` faster for ALOHA HDF5 and `2.22×` faster for LeRobot v2.1 on 16 cores. `robodata merge` defaults to `safe_sharded` hardlinked shards with camera remapping and fresh `meta/stats.json`.
+5. **HTML reports & GitHub Action CI gate**
+   Generate standalone HTML / Markdown / JSON acceptance reports or drop the built-in Action with `junit` / `sarif` output directly into CI.
 
 ---
 
-## 3. Does rescuing really beat deleting? Cloud policy benchmarks
+## 3. Measured benchmarks
 
-Deleting every flawed episode is the easy shortcut—until half an afternoon of real teleop vanishes. To test whether rescuing is actually worth it, I compared unmodified HuggingFace LeRobot policies (`ACTPolicy` / `DiffusionPolicy`) across raw dirty data, a fair **drop-only** baseline (Arm D: same idle trimming, drops every spiked/mismatched run), RoboData auto-rescue (**zero ground-truth labels**), and clean data.
+### 1. Closed-loop policy outcomes: rescue vs. drop-only
 
-### 1. 2D PushT · rescue vs. drop (`DiffusionPolicy` · L4 `bf16` · 3 seeds)
+Evaluated with unmodified HuggingFace `DiffusionPolicy` and `ACTPolicy` across 3 seeds, with zero ground-truth fault labels during curation:
 
-- **`99.2% F1`** fault detection with zero labels; `159/160` valid demos kept (`v2.6.2` cohort excess-lag alignment shifts all `24/24` lagged outliers by exact `+4` frames while preserving inherent servo phase on normal runs).
-- **`77.0%` (`76.95% ± 4.47%`) IoU at `@20k`**: **`+19.9 pp` over drop-only (95% CI `13.9–25.8`, `p = 2.3e-10`)** and **`+12.5 pp` over raw dirty (`p = 1.5e-4`)**; pooled across all checkpoints (`N=600`) it leads drop-only by `+13.6 pp` (`p = 2.4e-16`).
-- High-precision pushes (IoU `≥95%`) rise from `18.7%` (drop-only) to **`50.7%` (`+32.0 pp`, `p = 1.2e-9`), edging past the clean-data oracle's `48.7%`**; rollout action acceleration drops **`-46.3%`** (`1,045.5 → 561.4`).
+- **2D PushT · `DiffusionPolicy`:** **`99.2% F1`** fault detection, keeping `159/160` valid demos. `@20k` IoU hits **`77.0%`**—**`+19.9 pp`** above drop-only and **`+12.5 pp`** above raw dirty. High-precision pushes reach **`50.7%`**, up from `18.7%` for drop-only and slightly ahead of the `48.7%` clean ceiling, with rollout acceleration cut **`46.3%`**.
+- **3D Bimanual ALOHA · `ACTPolicy`:** **`100.0% F1`** on unrecoverable faults vs. `50.0%` for the old 17 rules. 50 Hz bimanual lag recall climbs from `4/8` to **`8/8`**, lifting `@20k` transfer to **`46.7%`**—**`+14.0 pp`** above drop-only and **`+15.3 pp`** above raw dirty—while lowering acceleration to **`30.9 rad/s²`**, close to the `29.4` clean ceiling.
 
-![2D PushT v2.6.2 3-seed learning curve, 150-rollout score cloud & 2x2 ablation](docs/assets/pusht-2d-v262-benchmark.png)
+| 3D ALOHA data prep | Bad F1 | Kept | `@20k` Transfer | Accel ↓ |
+| :--- | ---: | ---: | ---: | ---: |
+| Raw dirty | — | 62 | 31.3% | 34.2 |
+| Drop-only baseline | 50.0% | 14 | 32.7% | 35.8 |
+| Old 17 rules | 50.0% | 44 | 40.0% | 41.1 |
+| RoboData v2.4.4 | **100.0%** | **40** | 40.7% | 31.7 |
+| **RoboData v2.6.2** | **100.0%** | **40** | **46.7%** | **30.9** |
+| Clean oracle ceiling | — | 40 | 52.0% | 29.4 |
 
-### 2. 3D Bimanual ALOHA Cube Transfer · `v2.6.2` Multi-Arm Suite (`ACTPolicy` · A100 `bf16` · 3 seeds × 20k steps)
+![2D PushT 3-seed learning curve, rollout cloud & 2x2 ablation](docs/assets/pusht-2d-v262-benchmark.png)
 
-This suite mixes **optical blur + flash occlusion**, **actuator stalls + joint-limit clipping**, **control lag**, and **teleop hand tremor** into 62 episodes and adds an explicit **Old 17-Rule Baseline** arm:
+![3D Bimanual ALOHA 3-seed transfer curve, operator synergy & smoothness Pareto](docs/assets/aloha-3d-v262-benchmark.png)
 
-| Data preparation | Unrecoverable F1 | Kept eps | `@20k` Transfer (3-seed mean) | By seed (`42 / 102 / 202`) | Rollout Accel RMS ↓ |
-| :--- | ---: | ---: | ---: | :---: | ---: |
-| **A · Raw dirty** | — | 62 | 31.3% ± 4.2% | `36% / 30% / 28%` | 34.2 rad/s² |
-| **D · Fair drop-only** | 50.0% | 14 | 32.7% ± 8.3% | `30% / 42% / 26%` | 35.8 rad/s² |
-| **V1 · Old 17-rule baseline** | 50.0% (leaked 12) | 44 | 40.0% ± 10.0% | `30% / 50% / 40%` | 41.1 rad/s² |
-| **B · RoboData `v2.4.4` (zero-label)** | **100.0% (0 FP / 0 FN)** | **40** | **40.7% ± 6.1%** | **`34% / 42% / 46%`** | **31.7 rad/s²** |
-| **B++ · RoboData `v2.6.2` (50Hz lag + excess shift)** | **100.0% (0 FP / 0 FN)** | **40** | **46.7% ± 11.5%** | **`40% / 60% / 40%`** | **30.9 rad/s²** |
-| **C · Clean oracle** | — | 40 | 52.0% ± 15.9% | `46% / 40% / 70%` | 29.4 rad/s² |
+### 2. Real robots, haptics & export throughput
 
-- **`100.0% F1` on unrecoverable faults in `22.3 s` with zero labels**; the old 17 rules leaked all 12 blur/occlusion/stall failures (`50.0% F1`). All `40/40` valid demos are kept—nearly 3× what drop-only keeps.
-- **`v2.6.2` lifts 50 Hz bimanual lag recall from `4/8` to `8/8` (100%)**: `@20k` full transfer reaches **`46.7%`**, **`+14.0 pp` over drop-only (95% CI `6.0–22.0`, `p = 0.0010`)** and **`+15.3 pp` over raw dirty (`p = 0.0016`)**, while rollout acceleration drops to **`30.9 rad/s²`** (`24.8%` smoother than the old 17 rules and close to the clean oracle's `29.4`).
-- Adaptive zero-Nyquist smoothing cuts worst-case exported acceleration by **57×** (`0/40` flagged).
+- **Fault-injected real SO-101:** **`100.0% F1`** in `5.48 s`. Cohort excess-lag calibration cuts active-span L1 from `5.21°` to **`4.68°`**, matching the `4.65°` clean ceiling.
+- **Zero-injection native SO-101:** Audited and kept all `40` real demos in `4.84 s`, raising score `89.8 → 100.0`. `No-Trim` eliminates `96%` of the open-loop start-pose shift at **`4.51°`** full-span L1 vs. `4.49°` raw.
+- **Zero-injection real tactile `TAPTIC`:** Patched `87` tactile force spikes across `22/24` demos in `27.7 s`, lifting score `53.9 → 88.1` and lowering held-out 18-DoF L1 to **`0.0576`** vs. `0.0583` raw.
+- **4-format export · T4 NVENC:** HDF5 **`98.8 img/s`**, RLDS **`104.0 img/s`**, MCAP **`92.4 img/s`**, ROS 1 `.bag` **`111.9 img/s`**, all with `0.000 s` PTS drift.
 
-![3D Bimanual ALOHA v2.6.2 3-seed transfer curve, 2x2 operator synergy & smoothness Pareto frontier](docs/assets/aloha-3d-v262-benchmark.png)
+![Real 6-DoF SO-101 excess-lag calibration and trim-boundary ablation](docs/assets/so101-real-v262-benchmark.png)
 
-![Zero-Nyquist FIR frequency response and empirical 50 Hz ALOHA joint velocity PSD](docs/assets/nyquist-psd-v262.png)
+![Zero-injection real tactile TAPTIC audit and 3-seed held-out L1](docs/assets/taptic-real-v262-benchmark.png)
 
-### 3. Real robots, haptics & export throughput
+### 3. Visual Block-QA & 3×3 VLM pre-annotation
 
-- **4-format `640×480` physical export (`v2.4.4`, T4 NVENC):** HDF5 **`98.8 img/s`**, RLDS **`104.0 img/s`**, ROS 2 MCAP **`92.4 img/s`**, ROS 1 `.bag` **`111.9 img/s`** (`1.7×–2.1×` faster than `v1.6.1`, `0.000 s` PTS drift, `LeRobotDataset len=400` pass).
-- **Fault-injected real 6-DoF SO-101, 6 arms × 3 seeds (Blackwell RTX PRO 6000 `bf16`):** **`100.0% F1`** on unrecoverable faults in `5.48 s` with zero labels; `v2.6.2` cohort excess-lag calibration shifts only the `6/6` lagged outlier runs (leaving 26 normal Feetech servo runs unshifted), cutting active-span L1 error from `v2.4.4`'s `5.21°` down to **`4.68° ± 0.02°`** (`-0.52°` vs. `v2.4.4`, `p = 0.00018`; `-0.27°` vs. raw dirty, `p = 0.024`; matching the `4.65°` clean oracle within `0.03°`, `p = 0.92`).
-- **Zero-injection native real SO-101 (`lerobot/svla_so101_pickplace`, Blackwell, 3 seeds):** 40 real teleop demos audited in `4.84 s` and all kept (`89.8 → 100.0`); disabling head-idle trimming (`v2.6.2 No-Trim`) eliminates `96%` of the open-loop start-pose boundary penalty (full-span L1 **`4.51°`** vs. `5.07°` trimmed, matching `4.49°` raw).
-- **Zero-injection real haptic `TAPTIC` (Franka + 12-DoF xHand + 15-axis tactile force, T4, 3 seeds):** **`87` real tactile force spikes patched across `22/24` episodes** in `27.7 s` (`53.9 → 88.1`), lowering held-out 18-DoF L1 error in `v2.6.2` to **`0.0576`** on raw test (**`0.0567`** on spike-cleaned state test, beating raw untouched `0.0583 / 0.0572` on both).
+Benchmarked across SO-100, SO-101, and UTokyo-xArm with **`945` stride-1 NR-IQA sequences** and **`1,638` cloud VLM evaluations**:
 
-Full paired statistics (every checkpoint and evaluation window) and per-scenario tuning tips (e.g. how many buffer frames to keep when the robot must idle before a command, or when to toggle smoothing on dexterous hands) live in [the full cloud benchmark](docs/BENCHMARKS_CLOUD.md).
+- **Block-QA screening:** **`97.90%`** sequence ROC-AUC, **`99.19%`** frame ROC-AUC, **`8.89%`** FPR@95, **`88.05%`** frame IoU, **`782.8 FPS`** single-core scoring, **`82.89%`** blind 4-class accuracy / **`87.59%`** Macro-F1, and only `2/354` alarms on unmodified static-camera streams.
+- **Bad-tile suppression across 202 episodes:** Random corruption drops **`14.25% → 0.83%`**; contact + terminal corruption drops **`18.43% → 0.88%`** with `9/9` terminal freezes avoided.
+- **3×3 phase pre-annotation:** Under identical 3×3 token budgets, motion-inflection sampling substantially improves aligned BF1@0.5s over uniform grids across both Gemma and Gemini. Delegating timing to CPU motion valleys lifts BF1 to **`78.70%`** at ~`577` prompt tokens.
 
-![Real 6-DoF SO-101 v2.6.2 cohort excess-lag calibration and native trim-paradox ablation](docs/assets/so101-real-v262-benchmark.png)
+| Method · Clean `n=36` | Gemma-4-26B mIoU / Aligned BF1 | Gemini-3.1-Flash-Lite mIoU / Aligned BF1 |
+| :--- | :---: | :---: |
+| Uniform 3×3 `ig_vlm_3x3` | 47.77% / 30.56% | 49.45% / 27.78% |
+| CLIP-AKS 3×3 `aks_clip_3x3` | 49.50% / 37.04% | 50.98% / 37.96% |
+| **Motion-Only 3×3 `motion_no_qa_3x3`** | **53.48% / 50.93%** | **61.94% / 63.89%** |
+| **QA-Motion 3×3 `ours_qa_motion_3x3`** | **53.48% / 50.93%** | **61.94% / 63.89%** |
+| **Decoupled CPU + VLM** | **65.83% / 78.70%** | **65.83% / 78.70%** |
 
-![Zero-injection real tactile dexterous TAPTIC v2.6.2 spike audit and 3-seed held-out L1 breakdown](docs/assets/taptic-real-v262-benchmark.png)
+![Block-QA ROC curve, L1-L5 severity recall, and desktop texture shift](docs/assets/block-qa-nriqa-roc-en.png)
+
+![Three-condition VLM pre-annotation and CPU-valley ablation](docs/assets/vlm-preannotation-bench-en.png)
+
+Full paired tests, `p` values, 95% confidence intervals, 2×2 ablations, severity breakdowns, and per-platform deltas live in [docs/BENCHMARKS_CLOUD.md](docs/BENCHMARKS_CLOUD.md) and [docs/QC_BENCHMARK.md](docs/QC_BENCHMARK.md).
 
 <details>
-<summary>Expand: 12-second local QC benchmark table &amp; 5 reproducible Colab notebooks</summary>
+<summary>5 reproducible Colab notebooks & 12-second local check</summary>
 
-Reproduce the 6 new QC detectors locally in 12 s: `uv run --locked python scripts/bench_v220_qc_accuracy.py` ([full audit](docs/QC_BENCHMARK.md))
+Reproduce 6 core detectors locally in ~12 s: `uv run --locked python scripts/bench_v220_qc_accuracy.py`
 
-| Check | Measured result | Notes |
-| :--- | :--- | :--- |
-| **6 new QC detectors** (lag / stall / limit / blur / exposure / occlusion) | **`100.0%` Precision / Recall / F1 (`0` FP)** | Includes 0–1 frame servo & Delta-action negative controls; `20/20` lags realigned to `0` |
-| **Geometry-preserving smoothing (SPARC)** | **`-3.151` → `-2.439` (`+0.713`)** | Quaternions stay unit-norm `1.0 ± 1e-4`; binary grippers untouched byte-for-byte |
-| **8 real-robot datasets false-positive audit** | **`0` FP on healthy bimanual MCAP & real captures** | Separates inherent ~3-frame SO-101 servo lag without false blocks |
-| **5 Colab notebooks** | [ALOHA](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_01_aloha_and_export_bench.ipynb) · [PushT](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_02_pusht_diffusion.ipynb) · [SO-101 Injected](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_03_so101_real_vla.ipynb) · [SO-101 Native](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_04_so101_native_real.ipynb) · [TAPTIC Haptic](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_05_taptic_native_real.ipynb) | [Full stats table](docs/BENCHMARKS_CLOUD.md) |
+- [ALOHA & 4-format export](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_01_aloha_and_export_bench.ipynb)
+- [PushT DiffusionPolicy](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_02_pusht_diffusion.ipynb)
+- [SO-101 injected faults](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_03_so101_real_vla.ipynb)
+- [SO-101 zero-injection native](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_04_so101_native_real.ipynb)
+- [TAPTIC tactile dexterous](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_05_taptic_native_real.ipynb)
 
 </details>
 
 ---
 
-## 4. What the app looks like
+## 4. Workbench screenshots
 
-**1. 4-Step Guided Overview (Default Entry) — Obsidian dark workstation, 23 live rules, multi-modal action conflicts & 8×8 workspace coverage**
-![RoboData v2.6.0 overview dashboard](docs/assets/studio-v260-overview.png)
+**4-step guided overview — 23 live rules, multi-modal conflicts & 8×8 workspace coverage**
+![RoboData overview dashboard](docs/assets/studio-v260-overview.png)
 
-**2. Resizable 3-Pane Pro Workbench — Synced multi-cam, 60 fps uPlot waveforms & Three.js WebGL2 3D trajectory with clickable anomaly spheres**
-![RoboData v2.6.0 Pro Workbench with Three.js 3D trajectory](docs/assets/studio-v260-pro-3d.png)
+**Resizable 3-pane Pro Workbench — synced multi-cam, 60 fps waveforms & Three.js 3D trajectory**
+![RoboData Pro Workbench with Three.js 3D trajectory](docs/assets/studio-v260-pro-3d.png)
+
+<details>
+<summary>Key source files & GitHub Action CI snippet</summary>
+
+| Module | What it handles | Source |
+| :--- | :--- | :--- |
+| Channel semantics & spike repair | Quaternion SLERP, shortest-arc Euler, binary gripper protection | [channel_semantics.py](robodata/studio/channel_semantics.py) · [spike_repair.py](robodata/studio/spike_repair.py) |
+| Control lag & stall QC | Position vs. delta detection, cohort servo-lag calibration | [physics_qc.py](robodata/studio/physics_qc.py) |
+| 4×4 Block-QA visual QC | Pure-NumPy active-tile blur, occlusion, exposure & freeze checks | [visual_qc.py](robodata/studio/visual_qc.py) |
+| 3×3 VLM pre-annotation | Motion-inflection grids, local clean-frame swap, valley cuts | [vlm_engine.py](robodata/studio/vlm_engine.py) · [router_vlm.py](robodata/studio/router_vlm.py) |
+| Peer outcome triage | Local k-NN ranking for likely failed grasps | [outcome_triage.py](robodata/studio/outcome_triage.py) |
+| Safe sharded merge | Hardlinked shards with fresh `meta/stats.json` | [merge.py](robodata/studio/merge.py) |
+
+```yaml
+- uses: MAHONGHAO1/RoboData-Workbench@main
+  with:
+    data-root: datasets/my-lerobot-run
+    source: so100
+    format: sarif
+    fail-on-incomplete: "true"
+```
+
+Exit codes: `0` pass · `2` load failed · `3` issues found · `4` incomplete check · `1` error.
+
+</details>
 
 ---
 
 ## 5. Where it fits
 
-- **Who it's for:** individuals and teams training ACT / Diffusion Policy / VLA models on hundreds to thousands of real or simulated episodes who need to audit, repair, merge, and convert data before training.
-- **How teams share work:** runs locally on a laptop or collection workstation; teams hand off via few-KB `recipe.json` files, HTML reports, or shared folders—no accounts, no cloud upload.
-- **Upstream pairing:** RoboData covers everything between finished recordings and training; for edge recording and MuJoCo multi-arm simulation, pair it with the sister project **[RoboCollect Station](https://github.com/MAHONGHAO1/RoboCollect-Station)** (native LeRobot v2.1 output + dual-MCP orchestration).
-- **Requirements:** Python `3.10–3.12`, CI green on Windows, macOS (Apple Silicon), and Ubuntu.
+Built for individuals and teams training ACT, Diffusion Policy, or VLA models who need local auditing, repair, merging, and pre-annotation before training. Collaboration runs through lightweight `recipe.json` files and HTML reports on local workstations. Pair it with **[RoboCollect Station](https://github.com/MAHONGHAO1/RoboCollect-Station)** for edge data capture. Requires Python `3.10–3.12`; CI covers Windows, macOS, and Ubuntu.
+
+Motion-inflection 3×3 sampling shines most on pick-and-place episodes with deceleration valleys. The 2-frame decoupled semantic mode can miss background context present only in frame `#0`, so retain frame `#0` or use the 3×3 grid for multi-object tabletop scenes.
 
 ---
 
 ## 6. Community & docs
 
-- **Want a free audit on a public dataset or support for your rig's HDF5 / MCAP layout?** Drop it in [Discussions #24](https://github.com/MAHONGHAO1/RoboData-Workbench/discussions/24) or open an [Issue](https://github.com/MAHONGHAO1/RoboData-Workbench/issues).
-- **Links:** [Interactive Showcase](https://mahonghao1.github.io/robodata/) · [简体中文 README](README.md) · [23 Rules Reference](docs/RULES.md) · [Cloud Benchmarks](docs/BENCHMARKS_CLOUD.md) · [QC Accuracy Audit](docs/QC_BENCHMARK.md) · [9 Public HF Audit](docs/PUBLIC_STUDIO_AUDIT.md) · [Roadmap](docs/ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [MIT License](LICENSE)
+- Dataset audits or new format requests: [Discussions #24](https://github.com/MAHONGHAO1/RoboData-Workbench/discussions/24) · [Issues](https://github.com/MAHONGHAO1/RoboData-Workbench/issues)
+- Docs: [Interactive Showcase](https://mahonghao1.github.io/robodata/) · [简体中文 README](README.md) · [Rules](docs/RULES.md) · [Cloud & Visual Benchmarks](docs/BENCHMARKS_CLOUD.md) · [QC Accuracy Audit](docs/QC_BENCHMARK.md) · [9 Public HF Audit](docs/PUBLIC_STUDIO_AUDIT.md) · [Roadmap](docs/ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [MIT License](LICENSE)

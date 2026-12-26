@@ -1,0 +1,215 @@
+"""Unit and integration tests for pure-NumPy Block-QA and quality-aware 3x3 VLM sampling."""
+
+from __future__ import annotations
+
+import io
+import json
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+import numpy as np
+from PIL import Image
+import pytest
+
+from robodata.studio import settings as studio_settings, vlm_engine
+from robodata.studio.visual_qc import evaluate_block_qa_gate, evaluate_visual_sequence
+from robodata.web import create_app
+
+
+def _make_jpeg(color: tuple[int, int, int], size: tuple[int, int] = (64, 48)) -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", size, color).save(buf, format="JPEG")
+    return buf.getvalue()
+
+
+def _make_checker_frame(seed: int, h: int = 180, w: int = 320, shift: int = 0) -> np.ndarray:
+    rng = np.random.default_rng(seed)
+    yy, xx = np.mgrid[0:h, 0:w]
+    base = 115.0 + 48.0 * ((((xx + shift) // 16 + yy // 16) % 2) * 2 - 1)
+    return np.clip(base + rng.normal(0.0, 3.0, (h, w)), 0.0, 255.0).astype(np.float32)
+
+
+def test_block_qa_clean_and_intermittent_defects():
+    clean = [_make_checker_frame(i, shift=i % 4) for i in range(45)]
+    res_clean = evaluate_block_qa_gate(clean, fps=30.0)
+    assert res_clean["has_defect"] is False
+    assert res_clean["dominant_defect"] == "clean"
+    assert len(res_clean["clean_indices"]) == 45
+
+    # Intermittent partial near-lens defocus occlusion (bottom-right half softened/brightened)
+    occ = [_make_checker_frame(100 + i, shift=i % 4) for i in range(45)]
+    for t in range(18, 25):
+        occ[t] = occ[t].copy()
+        occ[t][90:, 140:] = 210.0
+    res_occ = evaluate_block_qa_gate(occ, fps=30.0)
+    assert res_occ["has_defect"] is True
+    assert "near_lens_occlusion" in res_occ["defect_types"]
+    assert all(t in res_occ["flagged_frames"] for t in range(18, 25))
+
+    # Intermittent exposure drift (global brightness jump)
+    exp = [_make_checker_frame(200 + i, shift=i % 4) for i in range(45)]
+    for t in range(15, 22):
+        exp[t] = np.clip(exp[t] + 95.0, 0.0, 255.0)
+    res_exp = evaluate_block_qa_gate(exp, fps=30.0)
+    assert res_exp["has_defect"] is True
+    assert "exposure_drift" in res_exp["defect_types"]
+
+    # Blackout frames
+    blk = [_make_checker_frame(300 + i, shift=i % 4) for i in range(45)]
+    for t in range(10, 15):
+        blk[t] = np.zeros((180, 320), dtype=np.float32)
+    res_blk = evaluate_block_qa_gate(blk, fps=30.0)
+    assert res_blk["has_defect"] is True
+    assert "blackout_freeze" in res_blk["defect_types"]
+
+    # Active-motion buffer freeze (identical frame repeated after motion onset)
+    frz = [_make_checker_frame(400 + i, shift=(i * 3) % 16) for i in range(45)]
+    frozen_frame = frz[25].copy()
+    for t in range(26, 36):
+        frz[t] = frozen_frame
+    res_frz = evaluate_block_qa_gate(frz, fps=30.0)
+    assert res_frz["has_defect"] is True
+    assert "blackout_freeze" in res_frz["defect_types"]
+    assert 30 in res_frz["flagged_frames"]
+
+    # Intermittent motion blur (low-frequency washout over active textured background)
+    blr = [_make_checker_frame(500 + i, shift=(i * 2) % 8) for i in range(45)]
+    for t in range(20, 26):
+        # 5x5 repeated box blur in pure NumPy
+        arr = blr[t]
+        for _ in range(3):
+            p = np.pad(arr, 2, mode="edge")
+            arr = (
+                p[:-4, :-4] + p[:-4, 2:-2] + p[:-4, 4:]
+                + p[2:-2, :-4] + p[2:-2, 2:-2] + p[2:-2, 4:]
+                + p[4:, :-4] + p[4:, 2:-2] + p[4:, 4:]
+            ) / 9.0
+        blr[t] = arr.astype(np.float32)
+    res_blr = evaluate_block_qa_gate(blr, fps=30.0)
+    assert res_blr["has_defect"] is True
+    assert "motion_blur" in res_blr["defect_types"]
+
+
+def test_evaluate_visual_sequence_preserves_contract_and_merges_block_qa():
+    # Uniform blur / uniform overexposure still detected by absolute checks
+    yy, xx = np.mgrid[0:180, 0:320]
+    blur_img = (90.0 + 0.15 * xx + 0.1 * yy).astype(np.float32)
+    r_blur = evaluate_visual_sequence([(i * 10, blur_img) for i in range(10)], camera_name="cam", fps=30.0)
+    assert any(it["rule"] == "visual_blur" for it in r_blur["issues"])
+    assert "block_qa_score" in r_blur
+    assert "freeze_frames" in r_blur
+
+    over_img = _make_checker_frame(7)
+    over_img[:120, :] = 252.0
+    r_over = evaluate_visual_sequence([(i * 10, over_img) for i in range(10)], camera_name="cam", fps=30.0)
+    assert any(it["rule"] == "visual_exposure" for it in r_over["issues"])
+
+    # Clean sequence keeps zero warnings
+    clean = [(i * 10, _make_checker_frame(20 + i, shift=i % 4)) for i in range(12)]
+    r_clean = evaluate_visual_sequence(clean, camera_name="cam", fps=30.0)
+    assert r_clean["issues"] == []
+
+
+def test_montage_grid_shapes_and_motion_inflection_sampler():
+    # 4 frames -> backward-compatible 2x2 (640x480)
+    m4 = vlm_engine.build_episode_montage_jpeg([_make_jpeg((i * 50, 80, 120)) for i in range(4)], [0, 30, 60, 90])
+    with Image.open(io.BytesIO(m4)) as im:
+        assert im.size == (640, 480)
+
+    # 9 frames -> 3x3 (960x720)
+    m9 = vlm_engine.build_episode_montage_jpeg(
+        [_make_jpeg((i * 25, 100, 180)) for i in range(9)],
+        [0, 10, 25, 40, 60, 85, 105, 120, 149],
+    )
+    with Image.open(io.BytesIO(m9)) as im:
+        assert im.size == (960, 720)
+
+    # Explicit 1x2 decoupled grid
+    m2 = vlm_engine.build_episode_montage_jpeg([_make_jpeg((10, 20, 30)), _make_jpeg((200, 100, 50))], [45, 149], grid_shape=(1, 2))
+    with Image.open(io.BytesIO(m2)) as im:
+        assert im.size == (640, 240)
+
+    # Synthetic dual-valley trajectory (grasp pause near 60, release pause near 135)
+    n = 180
+    vel = np.ones(n, dtype=np.float64)
+    vel[:10] = 0.0
+    vel[170:] = 0.0
+    vel[55:65] = 0.05
+    vel[130:140] = 0.05
+    state = np.cumsum(vel)[:, None].repeat(4, axis=1)
+    res_clean = vlm_engine.select_motion_inflection_indices(n, k=9, fps=30.0, state=state)
+    idxs = res_clean["indices"]
+    assert len(idxs) == 9
+    assert idxs == sorted(set(idxs))
+    assert 48 <= res_clean["heuristic_cuts"][0] <= 72
+    assert 122 <= res_clean["heuristic_cuts"][2] <= 150
+
+    # Local substitution replaces flagged anchor while keeping clean anchors pinned
+    target_to_flag = idxs[3]
+    clean_only = [i for i in range(n) if i != target_to_flag]
+    res_qa = vlm_engine.select_motion_inflection_indices(
+        n, k=9, fps=30.0, state=state, clean_indices=clean_only, sharpness=np.ones(n) * 100.0
+    )
+    assert target_to_flag not in res_qa["indices"]
+    assert idxs[0] in res_qa["indices"] and idxs[-1] in res_qa["indices"]
+
+    # Lightweight pure-NumPy visual embeddings return finite L2-normalized vectors
+    emb = vlm_engine.compute_lightweight_visual_embeddings([_make_jpeg((40, 90, 140)), _make_jpeg((180, 60, 30))])
+    assert emb.shape == (2, 768)
+    assert np.allclose(np.linalg.norm(emb, axis=1), 1.0, atol=1e-5)
+
+
+def test_router_vlm_samples_9_keyframes_for_online_3x3(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("ROBODATA_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("ROBODATA_DISABLE_HW_ENCODER", "1")
+    monkeypatch.setenv("ROBODATA_WEB_HOST", "127.0.0.1")
+
+    app = create_app()
+    client = TestClient(app)
+    open_res = client.post("/api/studio/open", json={"kind": "demo"})
+    assert open_res.status_code == 200
+    snap = open_res.json()
+    sid = snap["session_id"]
+    ep0 = snap["episodes"][0]["episode_index"]
+
+    studio_settings.update_settings({
+        "vlm_enabled": True,
+        "vlm_base_url": "http://127.0.0.1:11434/v1",
+        "vlm_model": "mock-vl-3x3",
+        "vlm_api_key": "sk-test-3x3-key",
+    })
+    seen_prompts: list[str] = []
+
+    def _fake_post(url: str, *, headers=None, json=None, timeout=None, allow_redirects=True, stream=False):
+        content = json["messages"][-1]["content"]
+        txt = content[0]["text"] if isinstance(content, list) else str(content)
+        seen_prompts.append(txt)
+        if "total frame range" in txt:
+            reply = '{"segments": [{"start": 0, "end": 40, "task": "approach"}, {"start": 41, "end": 120, "task": "place"}]}'
+        else:
+            reply = '{"verdict": "success", "confidence": 0.91, "reason_zh": "完成抓放", "reason_en": "Completed pick-place"}'
+        raw_body = __import__("json").dumps({"choices": [{"message": {"content": reply}}]}).encode("utf-8")
+
+        class _FakeResp:
+            status_code = 200
+            headers = {"Content-Length": str(len(raw_body))}
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def raise_for_status(self): return None
+            def iter_content(self, chunk_size=16384): yield raw_body
+        return _FakeResp()
+
+    monkeypatch.setattr(vlm_engine.requests, "post", _fake_post)
+
+    r_tri = client.post(f"/api/studio/sessions/{sid}/vlm/triage", json={"episode_index": ep0})
+    assert r_tri.status_code == 200
+    tri = r_tri.json()
+    assert tri["mode"] == "vlm"
+    assert len(tri["sampled_frames"]) == 9
+    assert tri["sampled_frames"] == sorted(set(tri["sampled_frames"]))
+
+    r_seg = client.post(f"/api/studio/sessions/{sid}/vlm/auto-segment", json={"episode_index": ep0})
+    assert r_seg.status_code == 200
+    assert r_seg.json()["mode"] == "vlm"
+    assert len(r_seg.json()["sampled_frames"]) == 9
+    assert any("3x3 chronological keyframes" in p for p in seen_prompts)

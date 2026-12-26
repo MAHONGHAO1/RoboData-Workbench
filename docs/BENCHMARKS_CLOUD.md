@@ -155,3 +155,106 @@ To isolate pure repair-operator synergy from sample-size rescue, all four factor
 ---
 
 > Earlier `v1.6.1` / `v2.0.1` single-seed & 4-arm baselines and local RTX 3060 ablations remain archived in git history, [ABLATION_3D_ALOHA_SO101.md](ABLATION_3D_ALOHA_SO101.md), and [ABLATION_PUSHT.md](ABLATION_PUSHT.md).
+
+---
+
+## 8. Visual Block-QA & Quality-Aware 3×3 VLM Pre-Annotation (`3` Platforms × `2` Cloud VLMs = `1,638` Evaluations)
+
+Evaluated across `202` real manipulation episodes (`506` camera streams, `85,610` frames) spanning `SO-100`, `SO-101`, and `UTokyo-xArm`. Keyframe sampling uses ResNet-18 512-D penultimate GAP embeddings + 4×4 Block-QA active-tile screening; RoboData's zero-dependency runtime uses pure-NumPy Block-QA + lightweight 768-D Pillow/NumPy visual descriptors or cached state/action velocity. Full NR-IQA details live in [QC_BENCHMARK.md](QC_BENCHMARK.md).
+
+- **Conditions (`n=36` episodes per arm, 12 per platform)**:
+  - **Cond A (Clean)**: untouched real RGB clips.
+  - **Cond B (Random Corruption)**: simulated transient visual defects at randomized timestamps.
+  - **Cond C (Contact + Terminal Corruption)**: simulated transient defects injected around grasp/release and terminal frames (including 9 terminal buffer freezes).
+- **Evaluation Accounting**:
+  - `gemma-4-26b-a4b-it`: **`1,098/1,098`** completed records (`947` unique inputs, `694` logged API calls, `404` exact-input cache reuses); JSON parse rate **`99.82%`** (`1,096/1,098`); strict contiguous stage validity **`89.19%`** (`899/1,008`; `106` single-frame boundary touches, `1` gap, `2` other).
+  - `gemini-3.1-flash-lite-preview`: **`540/540`** completed records (`447` logged API calls, `93` exact-input cache reuses).
+  - Primary boundary metric: **stage-index aligned BF1@0.5s** (greedy matching differed on `164/1,008` records, mean `+5.29 pp`). Ground-truth gripper boundary fallback occurred on `15/36` VLM clips (`107/202` overall; all `xArm` episodes lacked gripper sensors).
+  - Paired statistical tests: 10,000-resample paired Bootstrap 95% CIs; two-sided sign-flip `p` values use exact DP (`exact_dp`) when non-zero pairs permit, else 200k Monte Carlo (`mc_200k`).
+
+### 8.1 Bad-Tile Suppression Across All `202` Real Episodes
+
+| Method | Cond B Bad Tiles | Cond B Dirty Eps | Cond B Terminal Bad | Cond C Bad Tiles | Cond C Dirty Eps | Cond C Terminal Bad |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `uniform_8f_direct` | — | — | — | 18.87% | 100.00% | 100.00% |
+| `ig_vlm_3x3` | 12.10% | 76.24% | 4.46% | 15.79% | 100.00% | 100.00% |
+| `uvd_3x3` | 16.72% | 93.56% | 4.46% | 19.86% | 100.00% | 100.00% |
+| `aks_clip_3x3` | 7.48% | 38.61% | 3.47% | 7.59% | 37.62% | 17.82% |
+| `vis_change_3x3` | 19.75% | 100.00% | 4.46% | 20.46% | 100.00% | 74.75% |
+| `motion_no_qa_3x3` | 14.25% | 76.73% | 4.46% | 18.43% | 100.00% | 100.00% |
+| **`qa_uniform_3x3`** | **0.72%** | **5.94%** | **0.00%** | **0.44%** | **3.96%** | **0.00%** |
+| **`ours_qa_motion_3x3`** | **0.83%** | **4.46%** | **0.00%** | **0.88%** | **5.94%** | **0.00%** |
+| `decoupled_cpu_vlm_2f` | 1.73% | 3.47% | 0.00% | 2.48% | 4.95% | 0.00% |
+
+Block-QA avoided **`9/9`** terminal freeze injections (`0/9` missed) and **`27/27`** non-freeze terminal corruptions.
+
+![Keyframe corruption audit on 202 real manipulation episodes](assets/vlm-keyframe-corruption-en.png)
+
+### 8.2 Primary Model: `gemma-4-26b-a4b-it` (`n=36` per condition, Aligned BF1@0.5s)
+
+| Method | Cond A mIoU / BF1 / Sem / Tok | Cond B mIoU / BF1 / Sem / Tok | Cond C mIoU / BF1 / Sem / Tok |
+| :--- | :---: | :---: | :---: |
+| `uniform_8f_direct` | — | — | 45.17% / 25.00% / 72.2% / 2,784.7 |
+| `ig_vlm_2x2` | — | — | 51.47% / 35.19% / 69.4% / 998.7 |
+| `ig_vlm_3x3` | 47.77% / 30.56% / 77.8% / 1,020.6 | 46.47% / 28.70% / 75.0% / 1,020.6 | 46.33% / 26.85% / 72.2% / 1,020.6 |
+| `uvd_3x3` | 45.93% / 26.85% / 75.0% / 1,020.5 | 47.48% / 32.41% / 69.4% / 1,020.6 | 44.73% / 23.15% / 72.2% / 1,020.5 |
+| `aks_clip_3x3` | 49.50% / 37.04% / 72.2% / 1,021.4 | 49.45% / 35.19% / 69.4% / 1,021.4 | 49.35% / 36.11% / 72.2% / 1,021.4 |
+| `vis_change_3x3` | 45.68% / 28.70% / 77.8% / 1,021.8 | 43.70% / 22.22% / 72.2% / 1,021.4 | 44.25% / 26.85% / 80.6% / 1,021.9 |
+| `qa_uniform_3x3` | 47.77% / 30.56% / 77.8% / 1,020.6 | 46.66% / 29.63% / 72.2% / 1,020.7 | 46.33% / 26.85% / 83.3% / 1,020.7 |
+| `motion_no_qa_3x3` | 53.48% / 50.93% / 77.8% / 1,021.3 | 53.07% / 50.00% / 83.3% / 1,021.2 | 52.78% / 49.07% / 72.2% / 1,021.2 |
+| `ours_qa_motion_3x3` | 53.48% / 50.93% / 77.8% / 1,021.3 | 50.71% / 39.81% / 75.0% / 1,021.2 | 51.67% / 51.85% / 77.8% / 1,021.2 |
+| **`decoupled_cpu_vlm_2f`** | **65.83% / 78.70% / 63.9% / 576.8** | **59.13% / 55.56% / 61.1% / 576.9** | **62.10% / 72.22% / 75.0% / 576.8** |
+
+**Paired tests (`gemma-4-26b-a4b-it`, `n=36`):**
+
+| Condition | Comparison | mIoU Diff [95% CI] (`p`) | Aligned BF1 Diff [95% CI] (`p`) |
+| :--- | :--- | :---: | :---: |
+| Cond A | `Motion-Only − IG-VLM` | +5.71 [+1.94, +9.39] (`p=0.0058`, `mc_200k`) | **+20.37 [+11.11, +29.63] (`p=0.0003`, `exact_dp`)** |
+| Cond A | `Motion-Only − AKS-CLIP` | +3.98 [-0.58, +8.47] (`p=0.1005`, `mc_200k`) | +13.89 [+4.63, +22.22] (`p=0.0074`, `exact_dp`) |
+| Cond A | `Decoupled-2F − IG-VLM` | +18.06 [+13.14, +22.76] (`p<0.0001`, `mc_200k`) | **+48.15 [+36.11, +60.19] (`p<0.0001`, `exact_dp`)** |
+| Cond B | `Motion-Only − IG-VLM` | +6.59 [+2.26, +11.11] (`p=0.0056`, `mc_200k`) | **+21.30 [+11.11, +31.48] (`p=0.0004`, `exact_dp`)** |
+| Cond B | `QA-Motion − Motion-Only` | -2.35 [-5.66, +1.19] (`p=0.2030`, `mc_200k`) | -10.19 [-17.59, -2.78] (`p=0.0181`, `exact_dp`) |
+| Cond C | `Motion-Only − IG-VLM` | +6.45 [+2.71, +10.21] (`p=0.0020`, `mc_200k`) | **+22.22 [+12.04, +32.41] (`p=0.0003`, `exact_dp`)** |
+| Cond C | `QA-Motion − IG-VLM` | +5.34 [+1.62, +9.08] (`p=0.0083`, `mc_200k`) | **+25.00 [+15.74, +34.26] (`p<0.0001`, `exact_dp`)** |
+| Cond C | `QA-Motion − Motion-Only` | -1.11 [-4.67, +2.21] (`p=0.5485`, `mc_200k`) | +2.78 [-4.63, +10.19] (`p=0.6334`, `exact_dp`) |
+
+- **2×2 Interaction Effects `(QA-Motion − Motion) − (QA-Uniform − Uniform)`**:
+  - Cond B: mIoU `-2.54 pp` `[-6.37, +1.39]` (`p=0.2265`), Aligned BF1 `-11.11 pp` `[-20.37, -1.85]` (`p=0.0396`, `exact_dp`).
+  - Cond C: mIoU `-1.10 pp` `[-6.07, +3.40]` (`p=0.6616`), Aligned BF1 `+2.78 pp` `[-7.41, +12.96]` (`p=0.7391`, `exact_dp`).
+
+### 8.3 Cross-Model Verification: `gemini-3.1-flash-lite-preview` (`n=36` per condition)
+
+| Method | Cond A mIoU / BF1 / Sem / Tok | Cond B mIoU / BF1 / Sem / Tok | Cond C mIoU / BF1 / Sem / Tok |
+| :--- | :---: | :---: | :---: |
+| `ig_vlm_3x3` | 49.45% / 27.78% / 100.0% / 1,826.6 | 48.83% / 26.85% / 97.2% / 1,826.6 | 49.60% / 29.63% / 100.0% / 1,826.6 |
+| `aks_clip_3x3` | 50.98% / 37.96% / 100.0% / 1,827.4 | 52.31% / 37.04% / 97.2% / 1,827.4 | 50.33% / 38.89% / 100.0% / 1,827.4 |
+| `motion_no_qa_3x3` | 61.94% / 63.89% / 97.2% / 1,827.3 | 60.12% / 61.11% / 97.2% / 1,827.2 | 62.56% / 64.81% / 100.0% / 1,827.2 |
+| `ours_qa_motion_3x3` | 61.94% / 63.89% / 97.2% / 1,827.3 | 57.72% / 50.93% / 100.0% / 1,827.2 | 60.21% / 68.52% / 97.2% / 1,827.2 |
+| **`decoupled_cpu_vlm_2f`** | **65.83% / 78.70% / 77.8% / 1,398.8** | **59.13% / 55.56% / 77.8% / 1,398.9** | **62.10% / 72.22% / 80.6% / 1,398.8** |
+
+**Paired tests (`gemini-3.1-flash-lite-preview`, `n=36`):**
+- Cond A `Motion-Only − IG-VLM`: mIoU `+12.48 pp` `[+8.82, +16.32]` (`p<0.0001`), BF1 **`+36.11 pp` `[+26.85, +45.37]` (`p<0.0001`)**.
+- Cond A `Motion-Only − AKS-CLIP`: mIoU `+10.96 pp` `[+6.92, +14.75]` (`p<0.0001`), BF1 `+25.93 pp` `[+16.67, +35.19]` (`p<0.0001`).
+- Cond B `Motion-Only − IG-VLM`: mIoU `+11.30 pp` `[+7.42, +15.12]` (`p<0.0001`), BF1 `+34.26 pp` `[+25.00, +42.59]` (`p<0.0001`).
+- Cond B `QA-Motion − Motion-Only`: mIoU `-2.40 pp` `[-5.82, +1.29]` (`p=0.1996`), BF1 `-10.19 pp` `[-19.44, -0.93]` (`p=0.0608`, `exact_dp`).
+- Cond C `Motion-Only − IG-VLM`: mIoU `+12.96 pp` `[+9.19, +16.80]` (`p<0.0001`), BF1 `+35.19 pp` `[+27.78, +42.59]` (`p<0.0001`).
+- Cond C `QA-Motion − IG-VLM`: mIoU `+10.61 pp` `[+7.49, +13.51]` (`p<0.0001`), BF1 **`+38.89 pp` `[+30.56, +47.22]` (`p<0.0001`)**.
+- **2-frame semantic note**: `decoupled_cpu_vlm_2f` omits initial frame `#0`, lowering Gemini Cond A object+container accuracy from `97.2%` to `77.8%` (primarily on stacked-plate `xArm` clips).
+
+### 8.4 CPU Motion Valleys vs. Temporal Priors & Exploratory Failure Triage
+
+- **CPU 512-D motion valleys vs. priors (`n=36` clean clips)**:
+  - CPU 512-D valleys (no labels, no VLM): **`65.83% mIoU / 78.70% BF1`** (all `202` episodes: `64.78% / 74.42%`).
+  - Cross-platform LOPO median duration prior: `52.89% mIoU / 36.11% BF1`.
+  - Supervised within-platform median prior (`166` remaining episodes): `65.70% mIoU / 70.37% BF1` (`xArm` 12/12 hit 100% BF1 due to fixed cycle cadence).
+- **Per-platform mIoU delta (`Motion-Only − IG-VLM 3×3`)**:
+  - `gemma-4-26b`: Cond A `SO-100 +8.22`, `SO-101 +12.46`, `xArm -3.53`; Cond B `+9.82 / +10.14 / -0.18`; Cond C `+9.05 / +11.72 / -1.42`.
+  - `gemini-3.1-flash-lite`: Cond A `+13.68 / +14.41 / +9.36`; Cond B `+13.67 / +14.46 / +5.76`; Cond C `+14.19 / +12.26 / +12.44`.
+- **Exploratory simulated failure check (`18` real successes + `18` constructed failures)**:
+  - `ig_vlm_3x3`: `27/36`, balanced acc `75.00%`, macro-F1 `78.77%`, `4/18` false successes.
+  - `uvd_3x3`: `26/36`, balanced acc `72.22%`, `7/18` false successes.
+  - `aks_clip_3x3`: `27/36`, balanced acc `75.00%`, `8/18` false successes.
+  - `motion_no_qa_3x3`: `25/36`, balanced acc `69.44%`, `7/18` false successes.
+  - **`ours_qa_motion_3x3`**: **`32/36`**, balanced acc **`88.89%`**, macro-F1 **`88.75%`**, `18/18` success recall, `14/18` failure recall, `4/18` false successes.
+
+![Three-condition VLM pre-annotation and CPU-valley ablation across Gemma-4-26B and Gemini-3.1-Flash-Lite](assets/vlm-preannotation-bench-en.png)

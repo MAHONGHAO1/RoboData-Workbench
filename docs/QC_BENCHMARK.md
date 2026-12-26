@@ -61,3 +61,28 @@ uv run --locked --extra all python scripts/bench_5000ep_scale.py
 | **Dataset-Wide 4D Insights + Toxicity (`5,000` eps)** | 15,587.9 ms (+ 44.8 GB 3D tensor spike) | **2,000.2 ms** (**7.8×** faster, sparse 2D anchor pairs `< 12 MB`) | `< 4,000 ms` |
 | **Stage-2 SSE Broadcast Storms (`5,000` eps)** | 5,000 per-episode events | **40** adaptive batched `episode_update` flushes (`5,000/5,000` delivered) | `<= 50` events |
 | **Overview Health Matrix Mounted DOM Nodes** | 5,000 `<button>` nodes | **<= 168** virtualized `<button>` nodes (`@tanstack/react-virtual`) | `<= 300` nodes |
+
+---
+
+## 4. Block-QA 4×4 Active-Tile Dense NR-IQA Benchmark (`945` Stride-1 Sequences)
+
+Evaluated across `45` real independent episodes (`SO-100`, `SO-101`, `UTokyo-xArm`) and `900` simulated degraded sequences (`4` defect classes × `5` severity levels L1–L5 = `225,582` frames evaluated at `stride=1`). Pure-NumPy Block-QA inside `robodata/studio/visual_qc.py` matches these exact 3×3 Sobel/Laplacian kernels (`<= 2.5e-4` float32 max diff vs. OpenCV) with zero OpenCV dependency.
+
+| Method | Seq ROC-AUC ↑ | Frame ROC-AUC ↑ | FPR@95 ↓ | TPR@5% FPR ↑ | Mean Frame IoU ↑ | CPU FPS ↑ |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `Var-Laplacian (Global)` | 86.23% | 90.03% | 73.33% | 70.44% | 67.28% | 11,489.3 |
+| `Var-Laplacian (Episode-Norm)` | 88.64% | 90.57% | 75.56% | 78.11% | 75.40% | 10,962.6 |
+| `Tenengrad (Global)` | 78.33% | 84.91% | 77.78% | 57.44% | 54.27% | 10,024.5 |
+| `Tenengrad (Episode-Norm)` | 84.46% | 89.79% | 88.89% | 71.00% | 66.62% | 10,597.1 |
+| `Brenner Focus (Global)` | 80.03% | 86.41% | 77.78% | 60.44% | 57.28% | 7,253.2 |
+| `FFT High-Freq Ratio` | 77.10% | 77.48% | 86.67% | 48.78% | 39.13% | 1,471.8 |
+| `OpenCV BRISQUE` | 58.85% | 60.91% | 88.89% | 8.67% | 5.23% | 193.6 |
+| `BasicSR NIQE` | 73.12% | 82.63% | 77.78% | 37.89% | 31.10% | 50.4 |
+| **`Block-QA (4×4 Active-Tile)`** | **97.90%** | **99.19%** | **8.89%** | **94.11%** | **88.05%** | **782.8** |
+
+- **Detection & Blind 4-Class Attribution**: Default rule detected **`803/900` (`89.22%`)** degraded sequences; single-label blind attribution accuracy **`82.89%`** (`746/900`), Macro-F1 **`87.59%`** (`motion_blur 87.90%`, `near_lens_occlusion 87.78%`, `exposure_drift 86.55%`, `blackout_freeze 88.11%`).
+- **Blackout vs. Freeze Sub-Breakdown**: Blackout **`112/112` (`100.0%`)**; buffer freeze **`103/113` (`91.15%`)** (`100%` across L2–L5).
+- **Unmodified Static-Camera Streams (`354` streams / `58,489` frames)**: **`2/354`** unverified alarms (`SO-100: 0/50`, `SO-101: 0/100`, `xArm: 2/204`).
+- **Benchmarking Scope**: `782.8 FPS` measures the reference `Block-QA` scoring function on preprocessed `320×180` grayscale arrays (excluding video decoding and VLM inference).
+
+![Block-QA stride=1 ROC curve, L1-L5 severity recall, and desktop background drift across 354 static streams](assets/block-qa-nriqa-roc-en.png)
