@@ -21,7 +21,7 @@ Trusted Publishing 通过 GitHub OIDC 换取一次性短期凭据，仓库 Secre
    - `pyproject.toml` 的 `version`（修改后运行 `uv lock` 更新 `uv.lock`）
    - `robodata/config.py` 的 `APP_VERSION` 与 `RULE_VERSION`
    - `frontend/package.json` 与 `frontend/package-lock.json` 的 `version`
-   - `CHANGELOG.md` 顶部新增 `## v2.4.0` 章节
+   - `CHANGELOG.md` 顶部新增 `## v2.4.0` 章节，按「`### 新增` / `### 调整与优化` / `### 修复` / `### 移除`」四栏记录（未发生的不列，用直白人话写清改动与影响，禁用裸 `$...$` 数学公式，改用反引号防 GitHub KaTeX 报错）
    - `README.md`、`README.en.md` 与 `docs/RULES.md` 中的当前版本号 / `RULE_VERSION` 说明
 2. **本地完整跑通门禁**：
 

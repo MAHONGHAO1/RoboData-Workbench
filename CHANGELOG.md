@@ -1,258 +1,245 @@
 # 变更记录
 
+本文件按「新增」「调整与优化」「修复」「移除」四栏记录每个版本的实际变动，未发生的栏目不列出。
+
+## 未发布（本地待推）
+
+### 新增
+- 纯 NumPy 4×4 分块视觉质检模块 `robodata/studio/block_qa.py`，三套公开真机 945 序列 ROC-AUC 95.25%、CPU 452.7 FPS，零新增第三方依赖。
+- 质量感知 3×3 VLM 关键帧拼图采样 `robodata/studio/keyframe_sampler.py`，已接入 `vlm_engine.py`、`router_vlm.py` 与 MCP `analysis_ops.py`；同等 Token 预算下阶段边界命中率较均匀九宫格提升 +13.89 pp（Gemma）/ +25.00 pp（Gemini）。
+- 视觉质检与云端 VLM 实验附录（`docs/QC_BENCHMARK.md`、`docs/BENCHMARKS_CLOUD.md`）、6 张中英文对照图与回归单测 `tests/test_v270_block_qa_and_3x3_vlm.py`。
+
+### 调整与优化
+- 将 `visual_qc.py` 与 `vlm_engine.py` 底层算法拆至独立模块并保留向后兼容重导出，外部接口与默认行为不变。
+- `block_qa.py` 黑帧 p99 检测增加均值短路优化，保持百集基准达标。
+- 重写中英文 README，首页聚焦核心能力与实测结果，统计明细统一下沉至附录。
+
+### 移除
+- 清理中英文 README 中的堆叠括号说明与防御性免责套话。
+
 ## v2.6.2（2026-12-16）· 50Hz 双臂运动加权相位滞后检测与批次相对超额延迟对齐
 
-- **50Hz 高频双臂遥操控制滞后召回率校准（`physics_qc.py`）**：
-  - 针对 50Hz 双臂交接任务（如 14-DoF ALOHA）中单臂等待关节编码器量化噪声稀释全关节平均速度互相关、以及平行夹爪接触刚体抓握柔顺滞后偏移峰值的问题：在 `>=40 Hz` 采样率下引入零相移三抽头二项预滤波 `[1, 2, 1] / 4`（抑制 62.5% 白噪声方差且零群延迟畸变），自动剔除平行夹爪通道干扰，并按各运动关节 `P95 - P5` 有效行程（`2.5 × P75` 封顶防跨量纲劫持）加权互相关；
-  - 3D 双臂 ALOHA 混合故障集 5 帧控制滞后召回率由 **`4/8 (50.0%)` 提升至 `8/8 (100.0%)`**，同时在 40 条纯净 ALOHA 轨迹及全部 8 套开源真机审核数据集上保持 **`0` 新增误报**，合成基准测试全规则维持 `100.0%` F1。
-- **批次相对超额延迟补偿（`custom_rules.py` / `mutations.py`）**：
-  - `calibrate_cohort_servo_lag` 计算同批次固有 PD 伺服前馈基线（如 MuJoCo ALOHA `2` 帧 / Feetech SO-101 `3` 帧）时自动剔除死锁静止与硬错误坏片分母干扰；
-  - 对检出重度滞后的离群异常轨迹，按**超额滞后量 `excess_shift = ep_lag - cohort_servo_lag`** 对齐（完整保留机型固有 PD 位置伺服前馈相位），且在混有真实滞后故障的批次中 `adopt_lag_alignments` 仅移位异常离群轨迹，不误剥离正常轨迹的伺服提前量（全批次均匀固有延迟场景继续保留一键全量对齐）。
-- **下游实证（3D 双臂 ALOHA，官方 `ACTPolicy` A100 `bf16` 3 种子 × 20k 步）**：`@20k` 全转移成功率达到 **`46.7% ± 11.5%`**，相比直接全删（`32.7%`）显著提升 **`+14.0 pp`（95% CI `6.0–22.0`，`p = 0.0010`）**，相比原始脏数据（`31.3%`）显著提升 **`+15.3 pp`（`p = 0.0016`）**，同时动作抖动压至 `30.93 rad/s²`（贴近纯净上限 `29.37`）。
+### 调整与优化
+- 50Hz 双臂遥操控制滞后检测加入零相移三抽头二项预滤波 `[1, 2, 1] / 4`、夹爪通道剔除与关节行程加权互相关；ALOHA 5 帧滞后召回率由 `4/8 (50.0%)` 提升至 `8/8 (100.0%)`，纯净数据与 8 套真机数据新增误报为 0。
+- `calibrate_cohort_servo_lag` 计算同批次固有 PD 伺服基线时剔除死锁与坏片干扰；对重度滞后离群轨迹改为按超额滞后量 `excess_shift` 对齐，保留正常轨迹固有前馈相位。
+- 补充 3D 双臂 ALOHA 下游 `ACTPolicy` 实证结果：全转移成功率 `46.7% ± 11.5%`，较全删提升 `+14.0 pp`、较脏数据提升 `+15.3 pp`。
 
-## v2.6.1（2026-12-16）· 多流时间同步审计、手眼标定只读解析、Three.js 3D 相机视锥体与导出透传
+## v2.6.1（2026-12-16）· 多流时间同步审计、手眼标定只读解析与 3D 相机视锥体
 
-- **与上游 `RoboCollect Station v0.4.1` 标定/同步副文件零侵入无缝贯通（默认只读，绝不改动源数据与既有 23 项规则得分）**：
-  - 自动解析源数据集中的 `meta/calibration.json`（相机内参 $K$、畸变系数、Eye-to-Hand $T_{\text{base\_cam}}$ 与 Eye-in-Hand $T_{\text{ee\_cam}}$）与 `meta/sync_audit.jsonl`（每条轨迹的多流软对齐时间偏差 `max_skew_ms`、`degraded_frames` / `stale_frames`）；无副文件的数据集安全降级零开销；
-  - **Three.js WebGL2 3D 空间轨迹新增标定相机视锥体**：在 `SpatialTrajectory3D` 视口中自动叠加渲染真实相机视锥体线框（天蓝 `eye_to_hand` / 琥珀 `eye_in_hand`），支持一键显隐切换并展示当前剧集标定来源与同步偏差摘要条；
-  - **全格式导出完整透传**：导出 LeRobot v3.0（逻辑硬链 / 物理转码 / 变换重采样）与 LeRobot v2.1 时自动透传 `meta/calibration.json`，并按保留/重编号后的剧集映射同步重排 `meta/sync_audit.jsonl`（保留 `source_episode_index` 溯源）；
-  - **官方 MCP 同步透出**：`run_quality_check` 与 `spatial_and_catalog(action="trajectory3d")` 同步返回 `calibration_sync`、`camera_frustums` 与 `episode_sync_audit`。
+### 新增
+- 只读解析 `RoboCollect Station v0.4.1` 产出的 `meta/calibration.json`（内参 `K`、畸变系数、Eye-to-Hand `T_base_cam`、Eye-in-Hand `T_ee_cam`）与 `meta/sync_audit.jsonl`（多流时间偏差 `max_skew_ms`、`degraded_frames` / `stale_frames`）；无副文件时安全跳过。
+- Three.js WebGL2 3D 空间轨迹叠加标定相机视锥体线框，支持显隐切换并展示标定来源与同步偏差摘要。
+- 导出 LeRobot v3.0 / v2.1 时透传 `meta/calibration.json` 并按重编号映射重排 `meta/sync_audit.jsonl`；MCP `run_quality_check` 与 `spatial_and_catalog(action="trajectory3d")` 同步透出相关字段。
 
-## v2.6.0（2026-12-16）· 统一旗舰暗黑工作站 UI、可拖拽三栏 Pro 工作台与 Three.js WebGL2 3D 空间轨迹
+## v2.6.0（2026-12-16）· 暗黑工作站 UI、可拖拽三栏工作台与 WebGL2 3D 轨迹
 
-- **全栈设计体系升级（对齐 Rerun.io `re_ui` + Foxglove Studio + Linear）**：
-  - 全站切换至默认 Obsidian 暗黑工作站色板（`#0b0d10` 画布、`#111419` 面板、1px 细线边框与 `#38bdf8` 电光青强调色，一键仍可切回浅色主题），与上游采集端 `RoboCollect Station v0.4.0` 共享同一套视觉语法；
-  - 保留 4 步向导（导入对齐 → 体检洗片 → 标注切段 → 终检导出）作为新手默认首屏入口，并修复 Tailwind v4 类控暗黑模式在状态标签与健康矩阵上的对比度细节。
-- **Pro 专业工作台可拖拽三栏停靠（`react-resizable-panels`）与 Three.js WebGL2 交互式 3D 轨迹**：
-  - 专业模式升级为可自由拖动宽度的三栏停靠工作台（左轨迹列表 / 中多摄视频与 uPlot 波形 / 右检查器）；
-  - 原 2D Canvas 伪 3D 轨迹全面升级为真正的 **Three.js WebGL2 交互式 3D 空间轨迹**（支持 OrbitControls 拖拽旋转/滚轮缩放、感知色带渐变、实时联动视频播放头与落地投影线、以及**可点击高亮的绯红异常球体**一键跳转到突变帧），并在检查器中默认展开；
-  - 新增跨平台 CI 路径与固定单摄样本修复（修复非 Windows 上 `W:\` 映射盘路径校验与 `fetch-sample` 单摄清单校验）。
+### 调整与优化
+- 全站默认切至 Obsidian 暗黑工作站色板并支持一键切回浅色，与上游 `RoboCollect Station` 共享视觉规范；保留 4 步向导作为默认首屏。
+- Pro 模式升级为可拖拽三栏停靠工作台（`react-resizable-panels`）；原 2D Canvas 伪 3D 轨迹升级为 Three.js WebGL2 交互视口，支持旋转缩放、播放头联动与异常球体点击跳帧。
 
-## v2.5.0（2026-12-15）· 官方 MCP Server（`robodata[mcp]` / `robodata mcp`）
+### 修复
+- 修复非 Windows 平台 CI 下 `W:\` 映射盘路径校验与 `fetch-sample` 单摄清单校验问题。
+- 修复暗黑模式下状态标签与健康矩阵的对比度细节。
 
-- **新增官方 MCP Server 可选扩展（`pip install "robodata-workbench[mcp]"` / `[all]`，核心 CLI 保持零侵入）**：
-  - 基于官方 Python `mcp` SDK（`FastMCP`）通过 `stdio` 暴露 **12 个领域聚合强类型工具**与 **2 个内置工作流 Prompt**，支持 Claude Desktop、Cursor、Antigravity 等任意 MCP 客户端直接调用；
-  - **深度全覆盖 Studio 引擎能力（混合会话模型）**：支持 `open_or_list_sessions` 持 `session_id` 连续迭代修片/导出，也支持直接传 `data_root` 一步直查；覆盖 `doctor`、6 格式自动探测（`detect_and_inspect_dataset`）、23+1 质检与第 4 层数据集毒性洞察（`run_quality_check`）、单集诊断与密集视觉扫描（`diagnose_episode`）、无损配方编辑与批处理（`edit_recipe`）、声明式自定义厂规管理（`manage_custom_rules`）、VLM 语义巡检/自动分段/语义检索及无 Key 离线降级（`vlm_assistant`）、3D 轨迹提取与资产库扫描打标（`spatial_and_catalog`）、多格式变换导出（`export_dataset`）、安全多集合并（`merge_datasets`）以及运行历史/GC/批量队列管理（`manage_runs_and_batch`）；
-  - **协议级与参数级双保险**：所有只读/破坏性工具声明标准 MCP `ToolAnnotations`（`readOnlyHint` / `destructiveHint`）；涉及磁盘写出的操作（`export`、`merge`、`gc_apply`、`batch_start`）强制校验 `confirm=true`，源数据保持 100% 只读零拷贝。
+## v2.5.0（2026-12-15）· 官方 MCP Server
 
-## v2.4.5（2026-12-15）· 自适应零奈奎斯特几何平滑、平滑后残余复核与云端消融验证
+### 新增
+- 新增可选扩展 `robodata[mcp]` 与 `robodata mcp` 命令，基于官方 `mcp` SDK 暴露 12 个强类型工具与 2 个内置工作流 Prompt，覆盖数据集探测、质检、单集诊断、无损配方编辑、自定义厂规、VLM 助手、3D 轨迹、导出、合并及批处理队列。
+- 为只读与破坏性工具声明 `readOnlyHint` / `destructiveHint`；涉及落盘写出的操作强制要求 `confirm=true`，源数据保持只读。
 
-- **纯 NumPy 自适应零奈奎斯特平滑升级（`signal_remedies.py`）**：
-  - 针对 `v2.4.4` 云端双赛道（ALOHA + PushT）实测暴露的默认 `Savitzky-Golay (window=5, polyorder=2)` 对逐帧反相 `(-1)^t` 奈奎斯特抖动保留 `37.1%` 残余通带（`H(π) = -13/35`）的问题，新增纯 NumPy 零相移**二项式低通核**（`method="binomial"`，`w=5/7/9` 均满足严格奈奎斯特零点 `H(π) == 0.0`、零负旁瓣、保持四元数单位模长 / 欧拉角展开 / 二值夹爪逐字节不变）；
-  - 新增 `select_adaptive_smooth_config`：先用 `SG(w=5, p=2)` 保留正常人类操作尖峰，随后立刻重算 `_detect_action_jerk`，仅在残余抖动仍超标时自动升级至 `binomial(w=5 → w=7)`；100% 向后兼容旧版 `recipe.json`（省略 `method`/`resolved` 时沿用历史行为）。
-- **平滑后残余抖动诚实复核（`metrics.py` / `mutations.py` / `spike_repair.py` / 前端同步）**：
-  - Stage-1 仅对命中 `high_action_jerk` 的轨迹预计算 `recommended_smooth_config`（健康轨迹 0 ms 额外开销），批处理 `smooth_high_jerk` 与前端单条平滑开关自动采纳；
-  - 若平滑后残余抖动仍未达标则显式标记 `resolved=False`，`effective_episode_score_and_grade` 与前端四维看板不再虚假退还 `jerk_pen` 或消除警告。
-- **云端同硬件单变量对照实测（L4 PushT & A100 ALOHA，3 种子 `42/102/202`）**：
-  - **2D PushT（`DiffusionPolicy`, L4 `bf16`）**：Parquet 残余抖动告警清零（`0/159`），`@20k` 较 `v2.4.4` **IoU 显著提升 `+4.88 pp`（`71.5% → 76.4%`, `p=0.0251`）**、`≥80%` 升至 `64.7%`（超越旧 17 规则）、**`≥95%` 达 `48.7%` 精确追平 Clean 上限**，且动作抖动从 `1,045.5` 暴降 **`-47.8%` 至 `546.1`（全场最稳，优于 Clean `590.6`）**；
-  - **3D ALOHA（`ACTPolicy`, A100 `bf16`）**：Parquet 最差残余加速度暴降 **57 倍（`0.185 → 0.00324`，`0/40` 告警）**，下游 600 次全节点均值与 `v2.4.4` 统计打平（`40.8% vs 40.0%`，证明 `ACTPolicy` 100 步动作块对高频手抖钝感，剩余差距由 4/8 未对齐控制滞后主导）。
+## v2.4.5（2026-12-15）· 自适应零奈奎斯特平滑与平滑后复核
 
-## v2.4.4（2026-12-14）· NAS 与非本地挂载全面兼容、异步打开/导出根治 `Failed to fetch`、导出取消与目录浏览加速
+### 新增
+- `signal_remedies.py` 新增纯 NumPy 零相移二项式低通核（`method="binomial"`），在 `w=5/7/9` 下保持奈奎斯特零点并保护四元数、欧拉角与二值夹爪语义。
+- 新增 `select_adaptive_smooth_config`：先用 `SG(w=5, p=2)` 保留操作尖峰，残余抖动仍超标时自动升级至二项式平滑；兼容旧版 `recipe.json`。
+- 补充同硬件云端对照结果：2D PushT 残余抖动告警清零、IoU 提升 `+4.88 pp`（`71.5% → 76.4%`）；3D ALOHA 残余加速度下降 57 倍。
 
-- **NAS 映射盘、挂载点与本机局域网 UNC 全面兼容**：
-  - 修复 Windows 上 `Path.resolve()` 将已映射网络盘（如 `W:\`）还原为 `\\server\share` 后被全仓路径守卫误杀的问题：保留映射盘符不强制改写，并在目录浏览器快捷盘符中通过 Win32 内核位图直接展示 `W:\ (网络盘)`（零阻塞探测，断线离线盘不卡死）；
-  - 本机回环模式下放行合法局域网 SMB 共享路径（`\\nas\share`），继续严格拦截 Windows 设备路径（`\\?\` / `\\.\`）、畸形混斜杠路径及远程 `--host 0.0.0.0` 模式下的所有 UNC 访问；
-  - 递归数据集发现（`fs_discover.py`）与资产库扫描（`asset_catalog.py`）改为跟随目录软链接与挂载点并内置防循环保护，彻底解决挂载卷内数据集扫不到的问题。
-- **异步打开与异步导出（含「取消导出」按钮）彻底消除长任务 `Failed to fetch`**：
-  - 新增 `robodata/studio/async_jobs.py`，为 `POST /api/studio/open`、`POST /api/studio/sessions/{id}/export` 与 `/export-advanced` 提供异步后台作业模式（同时 100% 兼容原有同步接口契约），彻底消灭 NAS 逐帧 HDF5 建索引或长达数十分钟编码时单条 HTTP 长连接超时导致的 `Failed to fetch`；
-  - 新增 `POST /api/studio/sessions/{id}/export-cancel` 与前后端协同取消能力，并在导出页检测到 NAS 逐帧小文件时给出温和耗时提示（不擅自拷贝几十 GB 到本机临时盘）。
-- **目录浏览加速、进度轮询降频与代码卫生清理**：
-  - `/api/studio/fs/browse` 的目录徽章嗅探增加 30 秒 TTL 缓存，并在网络盘下跳过二级子目录深度嗅探，显著降低浏览延迟；
-  - 前端 `open-progress` / `export-progress` 由 300–400 ms 固定轮询升级为 `500 ms → 1500 ms` 退避轮询（切后台自动降至 `3000 ms`）；
-  - 补齐 `useDesktopLifecycle` 关窗定时器的卸载清理，并同步更新 `action.yml` 的双语及 6 格式说明。
+### 调整与优化
+- Stage-1 仅对命中 `high_action_jerk` 的轨迹预计算推荐平滑参数，平滑后仍未达标则显式标记 `resolved=False`，不再虚假退还扣分。
 
-## v2.4.3（2026-12-13）· 全栈桌面交互可靠性加固与 15 类边界逻辑彻底清零
+## v2.4.4（2026-12-14）· NAS 挂载兼容、异步打开/导出与目录浏览加速
 
-- **Windows 11 资源管理器弹窗修复与跨系统桌面交互加固**：
-  - 修复 `RoboData 工作台.lnk` 遗留 `WindowStyle=7` 导致 `os.startfile` 在 Windows 11 多标签资源管理器下静默创建不可见隐藏窗口的问题；改为强制 `SW_SHOWNORMAL=1` 拉起并自动置顶（自动复用已打开同目录窗口、正确转义含逗号路径、兼容单文件父目录与中文系统目录），同时脱敏所有子进程环境变量；
-  - 桌面快捷方式生成器内置自动生成蓝紫闪电 `.ico` 图标、无黑框静默调用 PowerShell（超时放宽至 `15s`）并自动读取当前实际运行端口；带路径或拖拽文件夹启动 `--app` 现也复用本机已运行的单实例服务；
-  - 修复 `cancel_active_studio_work()` 锁名拼写错误导致千条大集分片多进程池未随退出释放的漏洞，并同步取消运行中的批量队列任务；修复本机 IPv6 回环（`--host ::1`）被主机头/跨域白名单误拦的问题。
-- **全工作台防误触、统一按钮反馈与业务状态逻辑清零**：
-  - **退出与高危操作防误触**：顶栏「退出软件 / Quit」新增中英双语二次确认弹窗与后台 `409 Conflict` 活动任务拦截（支持确认后强制退出）；无法撤销的「一键还原全部」新增行内二次确认；导出与多批次合并进行中锁定弹窗关闭与步骤切换并校验会话防串台；
-  - **全出口统一反馈与零静默失败**：专业模式导出弹窗补齐实时进度条、「打开文件夹」与「复制路径」；多批次合并完成卡片补齐「打开文件夹」与「复制路径」；所有复制按钮失败时弹出明确提示，下载体检报告/配方/模板延迟 1.5s 回收 Blob 链接并弹出下载提示；打开数据集失败一律弹全局提示条；
-  - **状态卡死与目录/批量队列逻辑修复**：拆分 `VlmAssistantModal` 复核与切段独立序号彻底消除并发转圈卡死，修复「配置 VLM」跳错设置页；目录浏览器跳过损坏软链接并用 Win32 纯内存位图查询盘符避免离线共享盘卡死 15 秒；后台会话淘汰改为 LRU 且绝不淘汰正在导出的数据；清空缓存自动跳过使用中的目录；批量队列隔离外部侧车进度、保留中文目录名、取消排队秒变已取消；导出报告按实际导出帧数重算精简比例，自动目录名改用本机当地时间。
+### 新增
+- 新增 `robodata/studio/async_jobs.py`，为打开与导出提供异步后台任务模式，兼容原有同步接口并消除长连接 `Failed to fetch` 超时。
+- 新增 `POST /api/studio/sessions/{id}/export-cancel` 与前端「取消导出」按钮；检测到 NAS 逐帧小文件时给出耗时提示。
 
-## v2.4.2（2026-12-13）· 无黑框独立桌面软件窗口模式、重复双击单实例复用与关窗自动干净停机
+### 调整与优化
+- `/api/studio/fs/browse` 目录徽章嗅探增加 30 秒 TTL 缓存，网络盘下跳过二级子目录深探。
+- 前端进度轮询由固定 300–400 ms 改为 `500 ms → 1500 ms` 退避（切后台降至 `3000 ms`）。
+- 递归发现与资产库扫描改为跟随软链接与挂载点并内置防循环保护。
 
-- **无黑框独立软件窗口启动（`robodata open --app` & `desktop_window.py`）**：
-  - **0 MB 体积膨胀的原生级桌面窗口**：桌面快捷图标与已装好环境的一键启动器（Windows `.lnk` / `.bat`、macOS `.command`、Linux `.desktop`）默认以无后台黑框方式（Windows `pythonw.exe` / 跨平台后台脱离会话）启动本地服务，并自动调用本机已安装的 Edge / Chrome / Chromium 以 `--app` 无地址栏独立应用窗口打开工作台；若用户电脑仅安装 Safari 或 Firefox，自动无缝回退至系统默认浏览器打开；
-  - **重复双击防多开复用与首次安装友好提示**：启动前先探测本机目标端口（及 `desktop_instance.json` 记录端口）的 `/api/studio/health` 服务指纹，若已在运行则直接弹出窗口连接现有实例并在 1 秒内退出启动器，绝不重复起后台进程；首次安装或传 `--upgrade` 时保留可见安装进度，无黑框后台异常退出时自动记录 `desktop_launch_error.log` 并弹出原生系统错误提示框；
-  - **终端工程师零打扰**：命令行直接执行 `robodata open` 100% 保持原有终端日志输出与普通浏览器打开习惯，按需添加 `--app` 即可切换独立桌面窗口体验。
-- **15 秒空闲自动干净退出（防刷新误杀 + 导出任务保护）与顶栏双语「退出软件 / Quit」**：
-  - 独立桌面窗口模式下，前端每 5 秒发送轻量心跳并在 `pagehide` 发送离线信标；连续 15 秒无任何活动窗口（按 `F5` 刷新毫秒级重连绝不误杀）且无正在运行的导出、多目录合并或批处理任务时，后台服务自动干净退出、释放全部内存与端口；
-  - 简明模式与专业模式顶栏在桌面窗口模式下新增中英双语 **「退出软件 / Quit」** 按钮（配套本机回环与跨站来源 CSRF 安全校验），点击即可一键停机并展示零后台残留确认页。
+### 修复
+- 修复 Windows 映射网络盘（如 `W:\`）被 `Path.resolve()` 还原为 UNC 后被路径守卫误拦的问题；本机回环放行合法局域网 SMB 共享，继续拦截设备路径与远程模式 UNC。
+- 补齐 `useDesktopLifecycle` 关窗定时器卸载清理，同步更新 `action.yml` 双语及 6 格式说明。
 
-## v2.4.1（2026-12-13）· 五千条多摄大集 2 秒极速秒开、前端测试拆分与 70% 覆盖率门禁、九大公开集报告刷新与官方商店上架
+## v2.4.3（2026-12-13）· 桌面交互加固与边界逻辑清理
 
-- **五千条多机位大数据集全栈提速 25.8 倍与零卡顿虚拟化（`scripts/bench_5000ep_scale.py`）**：
-  - **Stage-1 秒开从 `50.3s` 压至 `1.94s`（热启）/ `2.54s`（冷启）**：新增零重依赖子进程分片解析器 `shard_worker.py`（结合 PEP 562 懒加载、列投影读取、路径解析缓存与有界并发视频头探测），子进程仅回传轻量质检摘要、父进程并行重叠构建 `22.9 MB` 零拷贝 `float32` 内存视图，彻底消除跨进程大数组拷贝与 5,000 次磁盘配置文件重复读取；
-  - **四维全局洞察与动作冲突内存尖峰消除（提速 `7.8×`）**：向量化 `channel_semantics`、`physics_qc`（矩阵累计和 15 档滞后互相关与频带缓存）、`outcome_triage`（BLAS 终点距离矩阵）与 `insights` 去重聚类，并将 `dataset_toxicity.py` 跨轨迹动作冲突检测从 `44.8 GB` 三维张量改为稀疏二维候选对校验（峰值内存降至 `< 12 MB`，5,000 条全集洞察耗时 `2.00 s`）；
-  - **Stage-2 自适应批量推送与前端虚拟化渲染**：后台视频深检按数据集规模自适应合并 SSE `episode_update` 广播（5,000 条全程仅推送 `40` 次批量帧，杜绝五千次状态风暴）；前端总览健康矩阵接入 `@tanstack/react-virtual` 行虚拟化（挂载节点恒定 `<= 168` 个），并在列表栏、抽查页与标注页实现 $O(N)$ 单遍预计算排序与大集快速跳选（`AnnotateEpisodePicker.tsx`）。
-- **前端测试全量拆分 `< 600` 行与云端 `>= 70%` 覆盖率硬门禁**：
-  - 将原 1,399 行单体前端测试拆分为 9 个职责清晰的模块化测试文件（60 项单元与集成测试全部通过），并在 `test_architecture_guards.py` 中移除测试文件行数豁免，实现全仓 Python 与前端源码及测试文件 `< 600` 行零死角守护；
-  - 接入 `@vitest/coverage-v8` 并在 `vite.config.ts` 与 `.github/workflows/tests.yml` 中启用 `src/studio/**/*.{ts,tsx}` 语句与行覆盖率 `>= 70%` 强制门禁。
-- **九大公开数据集 23 项规则重审、压测档案同步与 GitHub Marketplace 官方上架**：
-  - 使用 `2.4.1` 23+1 规则引擎重新运行 9 个固定版本 HuggingFace 公开 LeRobot 数据集审计（刷新 `docs/PUBLIC_STUDIO_AUDIT.md`），补充五千条规模压测报告（`docs/QC_BENCHMARK.md`）与 `v2.4.1` 推广文案（`docs/LAUNCH_KIT.md`），优化双语 `action.yml` 描述并将 `RoboData quality gate` 正式发布至 GitHub Marketplace。
+### 新增
+- 顶栏「退出软件 / Quit」与「一键还原全部」增加二次确认；退出时后台 `409 Conflict` 拦截活动任务并支持确认后强制退出。
+- 专业模式导出弹窗与多批次合并完成卡片补齐实时进度条、「打开文件夹」与「复制路径」。
+- 快捷方式生成器自动生成 `.ico` 图标、静默调用 PowerShell 并读取实际运行端口；带路径启动 `--app` 复用已有单实例。
 
-## v2.4.0（2026-12-13）· 全栈历史欠债彻底清零：升级不丢进度、全格式命令行统一、导出与洞察物理对齐、全双语体验与跨端容器加固
+### 调整与优化
+- 后台会话淘汰改为 LRU 且不淘汰导出中会话；导出报告按实际导出帧数重算精简比例，自动目录名改用当地时间。
+- 导出与合并进行中锁定弹窗关闭与步骤切换；复制与下载失败统一弹出明确提示。
 
-- **保护用户进度与多格式导出物理一致性**：
-  - **版本升级绝不误删本地进度**：`ensure_clean_runtime_caches()` 从清理名单中移除 `studio_recipes` 与 `studio_mappings`，升级版本后所有本地筛选进度与字段映射记录完整保留；
-  - **多格式导出四元数 SLERP 与欧拉角最短弧修复**：向多格式导出与坐标系变换链路完整透传 `feature_names`，确保导出为 LeRobot v2.1 / ALOHA HDF5 / Parquet 时严格执行四元数球面插值与欧拉角解卷绕；Windows 下导出视频流初始化异常时自动释放全部已打开句柄，杜绝文件锁残留；
-  - **四维洞察与成败初筛实时同步全部修复**：`insights.py` 与 `outcome_triage.py` 完整纳入滞后对齐（`lag_shifts`）与几何平滑（`smooth_configs`），并在 Stage-2 后台扫描及 2 fps 深度视觉精扫完成后即时刷新缓存与会话快照；多 Topic ROS 2 `.mcap` 的保存映射（`state_keys`/`action_keys`）重开直通免重复弹窗；嵌套子目录 ROS 1 `.bag` 自动发现并做同名相机话题防撞名保护。
-- **命令行 `robodata check` / `inspect` / `adapters` 与网页工作台全格式合一**：
-  - `robodata check --data-root` 现原生支持 **全部 6 种格式**（通用 LeRobot v2.0 / v2.1 / v3.0、HDF5、逐帧 HDF5、ROS 2 `.mcap`、ROS 1 `.bag`、RLDS TFRecord）同进程极速体检，并附带 `studio_summary` 23+1 规则评分摘要，同时 100% 保持既有 CI 契约、JUnit/SARIF 与退出码（`0/1/2/3/4`）；
-  - `robodata adapters list|detect|inspect` 接入 Studio 全格式探测器（对任意本地 6 格式数据集均精准识别并返回退出码 `0`）；Studio 导出目录随附的 `QUALITY_REPORT.json` 补齐 `contract_digest` 哈希摘要字段，与 `verify_contract()` 完全互通。
-- **前端高自由度交互、全链路英文双语与跨平台双击启动器加固**：
-  - **高自由度机械臂波形分组切换**：超过 6 通道（如双臂 14-DoF ALOHA / 灵巧手）新增通道分组切换条（`1–6` / `7–12` / `13+`），彻底告别后半段关节无法查看波形的盲区；
-  - **高频并发防回跳与键盘安全**：筛选更新引入单调请求序号与精确撤销栈，SSE 轮询回退保留本地最新进度；全局单键快捷键自动避开按钮、复选框与下拉菜单焦点，子任务切段与标注支持 `Escape` 一键取消；英文模式下所有规则诊断、问题提示与提示语实现完整双语展示，默认浅色主题首帧零闪屏，并允许内网工作站配置局域网 HTTP 视觉模型服务（Ollama / vLLM）；
-  - **Windows / macOS 双击启动器防自毁与国内镜像兜底**：修复桌面快捷方式在运行中改写自身批处理文件的致命隐患（改为指向工作目录内部启动桩，桌面仅保留单一干净图标，原生兼容 Windows OneDrive 桌面与 Linux XDG 桌面），新增 `setlocal` 防 `(x86)` 路径括号崩溃、国内清华源自动回退与 `--upgrade` 一键升级。
-- **容器镜像、4 份云端实验手册、全套文档与互动官网一致性闭环**：
-  - 修复 `Dockerfile` 多阶段构建（补齐 `README.md`、`ffmpeg`、站点包内置前端与容器目录浏览权限）、修复 `acceptance.yml` 验收参数并将全包覆盖率门禁提升至 `--cov=robodata --cov-fail-under=80`；
-  - 修复 `colab_04` 在 Python 3.13 环境下的独立 `Python 3.12` 训练环境引导与多随机种子参数解析；清退全仓 10 个零引用历史草稿/旧脚本与官网 11 个无引用历史旧图（再瘦身逾 7.5 MB），并由 `test_version_consistency.py` 自动锁死中英文 `README`、`RULES.md` 与文档脚本引用。
+### 修复
+- 修复 `RoboData 工作台.lnk` 使用 `WindowStyle=7` 导致资源管理器在 Windows 11 隐藏启动的问题，改为 `SW_SHOWNORMAL=1` 并自动置顶。
+- 修复 `cancel_active_studio_work()` 锁名拼写错误导致分片进程池未随退出释放的漏洞；修复 IPv6 回环 `--host ::1` 被误拦。
+- 拆分 `VlmAssistantModal` 并发请求序号消除转圈卡死；修复「配置 VLM」跳转页签错误与离线共享盘探测卡顿。
 
-## v2.3.2（2026-12-12）· 全库零豁免代码质量收敛、历史边角料大扫除与自动化流水线防挤爆治理
+## v2.4.2（2026-12-13）· 独立桌面窗口模式与关窗自动停机
 
-- **全代码库抹平「新老双标」，取消全部复杂度白名单**：
-  - 将早期核心模块 `robodata/quality.py`（原 666 行）与超长高分支函数（`robodata/cli.py:main`、`robodata/dataset.py:load_metadata`、`robodata/errors.py:explain_error`、`scripts/bench_v220_qc_accuracy.py` 及 `tools/conversion/*.py`）拆分为职责单一的子模块（`quality_checks.py`、`quality_video_checks.py`、`cli_handlers.py`），保持对外 CLI 命令、参数、退出码与导入路径 100% 原样兼容；
-  - 删除 `pyproject.toml` 中除 `tests/**` 外的所有 `C901` 复杂度豁免项；将 `< 600` 行源码红线守护扩大至整个 `robodata/**/*.py` 与 `frontend/src/**/*.{ts,tsx,css}`，并将 Vulture 死代码门禁扩大至 `robodata`、`scripts` 与 `tools/conversion` 全范围（同步清除 `conversion.py` 与 `runtime.py` 中 2 处历史死参数）。
-- **仓库历史僵尸资产与冗余配置大扫除（瘦身逾 13 MB）**：
-  - 核验公开站点零引用后，清退 `docs/assets/` 下 41 个早期无引用截图/动图及时间轴清单、根目录遗留草稿 `spec.md`、`examples/v04-evidence/`、`scripts/windows/*` 旧启动脚本与 `scripts/upgrade.*`，并移除 `.gitattributes` 中旧 `app.py` 残留规则。
-- **自动化流水线防挤爆治理与版本号单一事实源收口**：
-  - 精简 `.github/workflows/` 为 4 条有效流水线（移除与主流水线完全重复的 `linux-smoke.yml` 及引用已删除脚本的 `aloha-integration.yml`），新增同分支/PR 并发自动取消旧排队规则并避免打 `v*` 发版标签时重复跑测试；
-  - 收紧 `.github/dependabot.yml`（切换为原生 `uv` 生态同步锁文件、按周合并提单并限制并发打开上限），保护 `tools/conversion` 冻结转换环境与 `Python 3.10 + numpy 1.26` 最低兼容底线；消除 `robodata/web.py` 硬编码版本号字符串并由一致性测试锁死版本链与 `[all] == [web] + [formats]`。
+### 新增
+- `robodata open --app` 与一键启动器支持无黑框后台启动，并优先调用 Edge / Chrome / Chromium 以 `--app` 独立应用窗口打开（缺失时回退系统默认浏览器）。
+- 重复双击自动探测现有服务健康指纹并直接复用窗口，异常退出写入 `desktop_launch_error.log` 并弹窗提示。
+- 独立窗口模式下新增 15 秒空闲自动干净退出（刷新不误杀，导出/合并/批处理进行中保护）与顶栏双语「退出软件 / Quit」按钮。
 
-## v2.3.1（2026-12-11）· 红队代码质量审查加固、前后端算分单一事实源与 `<600` 行架构死门禁
+## v2.4.1（2026-12-13）· 五千条大集 2 秒秒开、覆盖率门禁与门店上架
 
-- **前后端模块瘦身与 `<600` 行自动化架构门禁（`test_architecture_guards.py`）**：
-  - 将前端 4 个超 600 行模块拆分为职责单一的子模块（`types_advanced.ts`、`qualityRules.ts`、`qualityBoard.ts`、`useRecipeHandoff.ts`），消除 `curation.py` 与 `recipe_handoff.py` 的重复配方解析逻辑以及 `App.tsx` 的重复通知栏挂载；
-  - `test_architecture_guards.py` 新增前端全量 `.ts/.tsx` 生产代码 `< 600` 行强门禁，与后端 Studio Python 模块 `< 600` 行、Ruff `C901 <= 20`、Vulture、TSC、Knip 形成双向防膨胀闭环。
-- **核心状态一致性与并发边界修复**：
-  - **统一三处修复后算分公式**：以 `effective_episode_score_and_grade` 与 `getEffectiveEpisodeStatus` 为前后端唯一算分口径，完整对齐子任务切段/裁剪比例恢复、控制滞后对齐恢复与几何平滑恢复分值；
-  - **并发扫描与部分预览保护**：在 Stage-2 视频深检进行中修改自定义规矩时改发 `sync` 事件（不提前切断 SSE 流）；使用 `max_episodes` 部分预览带 `.robodata_recipe.json` 的大数据集时保留未加载区间的进度不截断；本地执行「一键还原」后重开不再被旧外部进度静默覆盖；
-  - **自定义规矩与跨系统启动器加固**：修复「必含摄像头」输入框逗号输入与畸形 JSON 导入防崩校验；通道名优先精确匹配并定位真实越界帧号；`.gitattributes` 与构建流水线强制锁定 Windows `.bat` 为 `CRLF`、macOS `.command` 为 `LF +x`，桌面快捷方式生成改为环境变量传参彻底杜绝特殊引号路径注入。
+### 新增
+- 新增 `shard_worker.py` 零重依赖分片解析器，配合列投影、缓存与并发视频头探测，5,000 条大集 Stage-1 启动由 `50.3s` 降至 `1.94s`（热启）/ `2.54s`（冷启）。
+- 接入 `@vitest/coverage-v8`，为 `src/studio/**/*.{ts,tsx}` 启用 `>= 70%` 语句与行覆盖率 CI 门禁。
+- 完成 9 套公开 HuggingFace LeRobot 数据集重审与 5,000 条压测报告更新；`RoboData quality gate` 上架 GitHub Marketplace。
 
-## v2.3.0（2026-12-11）· 免敲命令双击启动、团队进度无损接力、零代码自定义厂规与机型固有微延迟智能校准
+### 调整与优化
+- 向量化通道语义、物理质检、终点分诊与全局洞察，`dataset_toxicity.py` 动作冲突检测改为稀疏二维候选对校验，峰值内存由 `44.8 GB` 降至 `< 12 MB`。
+- Stage-2 视频深检改为自适应批量 SSE 推送（5,000 条仅推送 `40` 帧）；健康矩阵接入 `@tanstack/react-virtual` 行虚拟化，列表与标注页实现 `O(N)` 单遍预计算排序。
+- 将 1,399 行前端测试拆分为 9 个 `< 600` 行模块化文件，移除测试文件行数豁免。
 
-- **智能区分“机型固有轻微延迟”与“真控制故障”（`custom_rules.py` + `StepInspectOverview.tsx`）**：
-  - 当整批数据 `≥60%` 轨迹稳定存在一致的 `2~4` 帧（约 `0.1 秒`）从臂舵机跟随微延迟（如真机 SO-101）时，自动识别为**硬件正常体质**（蓝色温和提示，**不亮黄牌、不扣健康分**，同时保留可选「一键对齐延迟」按钮）；内置演示集首屏均分从 `67.6` 回归真实的 `89+`，一键修飞点+剪发呆即可达 `100` 分全绿；
-  - 当单条延迟 `≥6` 帧，或整批正常（`0~1` 帧）唯独个别轨迹突然掉链子时，`100%` 照常亮黄牌扣分，绝不漏检真故障；
-  - 同步升级 `dataset_toxicity.py` 多模态动作冲突检测（`action_conflicts`）：采用多步真实位移向量与视觉阶段门控，彻底消除双臂/单臂归零起始位与重力静差悬停引发的假冲突误报。
-- **团队接力「保存 / 载入进度」与防覆盖保护（`recipe_handoff.py` + `RecipeHandoffPopover.tsx`）**：
-  - **死守原目录 100% 默认只读底线**：平时打开和筛选任何数据，原文件夹内绝不自动写入任何文件；
-  - 顶栏新增 **「保存/接力进度」** 按钮：支持 ① 一键下载几 KB 的 `.json` 进度小文件微信发同事、② 一键导入同事进度文件（支持 `Ctrl+Z` 随时撤销）、③ 主动点击「存一份跟数据文件夹放一起」（生成 `.robodata_recipe.json`，遇只读共享盘自动无缝转为浏览器下载）；
-  - 拔移动硬盘换电脑打开时：若对方电脑未标过则自动还原全部进度；若本机已有不同标记，顶部弹出**二选一防覆盖提示条**（「用硬盘里同事的进度」或「保留我本机的进度」），绝不悄悄顶掉心血。
-- **零代码网页填表“自定义检查规矩”（`SettingsCustomRulesTab.tsx` + 纯 JSON 防中毒架构）**：
-  - 在「全局设置 → 自定义规矩」中无需写一行代码，直接填数字配置 **单条最短/最长秒数、最少/最多帧数、必含摄像头名单、指定关节/通道数值上下限**，保存后对当前打开数据集即时重算打分；
-  - 支持导出/导入纯配置 `.json` 小文件统一全组验收标准（`100%` 不执行外部 `.py` 脚本，彻底杜绝木马风险），并在顶栏提供醒目「已启用 N 条自定义规矩 · 点此关闭」胶囊防止换机型忘关。
-- **免敲命令双击启动脚本与一键生成桌面快捷图标（`launchers/` + `desktop_launcher.py`）**：
-  - 新增开箱双击即用的 Windows `launchers/启动RoboData工作台.bat` 与 macOS `launchers/Start-RoboData.command`（轻量几 KB，首次联网自动配好独立环境，之后断网也可双击使用，不触发无签名 `.exe` 杀毒红框拦截）；
-  - 新增命令行 `robodata desktop-shortcut` 与网页设置中心「在电脑桌面生成启动图标」按钮。
+## v2.4.0（2026-12-13）· 跨格式 CLI 统一、进度保护与双语体验完善
 
-## v2.2.0（2026-12-11）· 具身智能专业质检与数据提纯内核升级（23 项规则 + 物理/视觉/毒性四维健康引擎）
+### 新增
+- `robodata check --data-root` 与 `robodata adapters list|detect|inspect` 原生支持全部 6 种格式同进程体检与识别，输出 `studio_summary` 并保持原有 CI 退出码契约。
+- 超过 6 通道的高自由度机械臂波形新增分组切换条（`1–6` / `7–12` / `13+`）；子任务切段与标注支持 `Escape` 取消。
+- `QUALITY_REPORT.json` 补齐 `contract_digest` 摘要字段，与 `verify_contract()` 互通。
 
-- **单条物理与控制深度体检（`physics_qc.py` + `robot_profiles.py`）**：
-  - **State–Action 控制滞后（`state_action_lag`）与跟踪失步（`action_tracking_stall`）**：自动区分绝对位置空间与 Delta/速度动作空间，基于速度互相关与残差下降比精准抓出 `≥3` 帧控制延迟（零误报容忍正常 `0–1` 帧伺服滞后与 Delta 空间），同时定位发指令但机械臂持续卡停区间；
-  - **关节限位饱和与超速包络（`joint_limit_saturation`）**：默认零配置通过“边界削波贴平 + 指令显著外推”自动检测限位顶死，并支持在设置中心可选 `auto / so101 / aloha_vx300s / piper / franka_panda` 或自定义本地 `.json` 物理机型配置；
-  - **时长无关平滑度指标（SPARC & LDJ）**：纯 `np.fft.rfft` 实现 Balasubramanian 频谱弧长（SPARC）与对数无量纲加加速度（LDJ），彻底规避“轨迹越长平滑度分越低”的长度混淆偏差。
-- **视觉可用性体检与按需 2 fps 深度视觉精扫（`visual_qc.py` + `router_qc.py`）**：
-  - Stage-2 默认抽帧升级至 `12` 帧 `320×180` 灰度（纯 NumPy 零 OpenCV 依赖），在现有黑屏/冻帧基础上新增 **运动模糊/失焦（`visual_blur`）**、**严重过曝/欠曝（`visual_exposure`）** 与 **镜头遮挡/光照骤变（`visual_occlusion_or_flash`）**；
-  - 新增 `POST /api/studio/sessions/{id}/episodes/{ep}/deep-visual-scan` 与前端「深度视觉精扫 (2 fps)」按钮，按需顺序解码抓瞬间手挡镜头或闪爆。
-- **数据集级训练毒性诊断与多样性治理（`dataset_toxicity.py` + `insights.py`）**：
-  - **状态–动作多模态冲突体检（`action_conflicts`）**：在同一任务、相近任务阶段与物理状态下定位动作方向显著相反的跨轨迹冲突对，防止 BC/ACT 取平均撞墙；
-  - **8×8 工作空间 2D 覆盖热力图（`workspace_coverage`）**：支持命名末端 XY 或 SVD-PCA 自动投影，输出覆盖率、空间香农熵与前 2 热点集中度预警；
-  - **多样性引导去重（`diversity_selection`）**：在重复轨迹簇内优先保留高分代表样本。
-- **物理可逆一键修复闭环（`signal_remedies.py` + Recipe v3 + 导出一致）**：
-  - Recipe 升级至 `schema_version: 3`（无缝兼容 v2），新增 `lag_shifts`（动作滞后一键时间对齐）与 `smooth_configs`（纯 NumPy 几何保真 Savitzky-Golay 平滑：自动跳过二值夹爪、欧拉角解卷绕、四元数单位归一化）；
-  - 统一接入预览曲线、`repair_overlay` 前后叠图与全部导出器，并**在 LeRobot 导出时保留视频零拷贝硬链接通道**。
-- **四维具身健康看板、交付报告与定量基准**：
-  - 首屏 `StepInspectScoreCard` 与 HTML/MD/JSON 验收报告升级为 **四维具身健康评分（格式时序 / 物理控制 / 视觉可用性 / 多样性与一致性）**；
-  - 新增可复现基准脚本 `scripts/bench_v220_qc_accuracy.py` 与报告 `docs/QC_BENCHMARK.md`：6 类可控注入故障全部达成 **100.0% Precision / 100.0% Recall / 100.0% F1（0 误报）**，并在 8 套真实机器人数据上完成低误报审计；同步全面焕新中英文 `README`、`docs/RULES.md` 与 `docs/LAUNCH_KIT.md`。
+### 调整与优化
+- `insights.py` 与 `outcome_triage.py` 完整纳入滞后对齐与几何平滑，Stage-2 及深度视觉精扫后即时刷新快照。
+- 英文模式补齐全部规则诊断与提示语双语展示；允许内网工作站配置局域网 HTTP VLM 服务；全包测试覆盖率门禁提至 `80%`。
 
-## v2.1.4（2026-12-11）· 统一总目录递归扫描、极简批量筛选多选器与合并精准防呆报错
+### 修复
+- 版本升级清理运行时缓存时不再误删 `studio_recipes` 与 `studio_mappings`。
+- 多格式导出完整透传 `feature_names`，修复四元数 SLERP、欧拉角解卷绕与 Windows 导出异常句柄泄漏。
+- 修复桌面快捷方式运行中改写自身脚本的问题，补齐国内镜像回退与 `--upgrade`；修复 `Dockerfile` 多阶段构建及 Python 3.13 训练脚本引导。
 
-- **毫秒级总目录递归发现（`fs_discover.py` + `GET /api/studio/fs/discover`）**：
-  - 专为 OSS/云盘嵌套下载目录设计，支持 4 层深度递归扫描（自动跳过 `.git`、`data`、`videos`、`meta` 等内部目录），纯元信息扫描（不读 Parquet、不解视频），一次性自动归组识别 **LeRobot v2/v3、嵌套 ROS 2 MCAP、逐帧/单文件 HDF5、ROS 1 `.bag` 与 RLDS TFRecord** 全部 5 种格式。
-- **统一「扫描全部子集 + 极简筛选多选」接入全部 3 个入口（`DatasetDiscoverView.tsx` + `DirectoryBrowserModal.tsx`）**：
-  - 提供关键词搜索 + 格式胶囊过滤（`全部 / LeRobot / MCAP / HDF5 / ROS1 / RLDS`）+ 全选/清空勾选；
-  - 全面打通 **首页导入（`StepImportPage` 新增「扫描总目录」直达按钮）**、**多批次合并（`MergeModal` 新增「扫描总目录批量添加」，自动预选 LeRobot 并灰显不可直接合并的异构格式提示去批处理转换）**与 **批处理队列（`BatchPipelineModal` 支持全格式一次多选入队）**。
-- **合并预检精准防呆报错（`merge_probe.py`）**：
-  - 彻底取代原先笼统的“所需文件不存在”，逐行精确指出具体 `源 #i (<目录名>)` 是非 LeRobot 格式（提示去批处理转换）还是包含多个子集的父目录（提示点「扫描总目录批量添加」一键勾选）。
+### 移除
+- 清理全仓 10 个零引用旧脚本/草稿与官网 11 个无引用历史图片，瘦身逾 7.5 MB。
 
-## v2.1.3（2026-12-11）· 双臂多 Topic 嵌套 MCAP 对齐、修复前后波形叠图、CI `numpy 1.26` 矩阵与实操演示
+## v2.3.2（2026-12-12）· 代码质量收敛、历史资产清理与 CI 治理
 
-- **真机双臂多 Topic 原生 `.mcap` 全链路打通（`mcap_mapping.py` + `mcap_loader.py` + `MappingModal.tsx`）**：
-  - **支持嵌套 `ros2 bag record` 目录**：`detect_local_format` 与 `discover_mcap_files` 自动向下扫描单层轨迹子目录，直接打开整批父目录即可识别全部 `.mcap`；
-  - **多 Topic 横向拼接与双臂自动预设**：新增 `state_keys` / `action_keys` 列表契约（100% 向后兼容单 Topic）与 `dual_arm_mcap` 自动识别，支持 AZ1 / Galaxea HDAS 等将左右臂与夹爪拆分在 4~8 个 Topic 中的真机遥操包，并自动生成带 `gripper_*` 前缀的语义通道名；
-  - **高频关节 → 相机基准时钟对齐（`clock_mode`）**：当关节反馈频率（如 200 Hz）高于主相机频率（如 15 Hz）2 倍以上时，默认按主相机时间戳对齐（告别同一帧图片重复 13 倍与 FPS 虚高），映射弹窗支持一键切换相机/状态时钟。
-- **前端毛刺修复前/后波形叠图对比（`session.py` + `TimelinePlot.tsx`）**：
-  - 后端 `episode_detail` 新增轻量稀疏 `repair_overlay`，仅返回修复前后发生变化的离群点；
-  - 前端时间轴新增「修复对比」开关，在 uPlot 曲线上同屏叠加**修复前原毛刺虚线（橙红）**与**修复后落点圆点（翠绿）**。
-- **CI 最低依赖矩阵与测试质量加固**：
-  - `.github/workflows/tests.yml` 新增 `legacy-compat-matrix`（`Python 3.10 + numpy>=1.26,<2 + pyarrow>=16,<19`），对一线 ROS 2 Humble / 旧版训练容器做持续自动化实测；
-  - 修复 `metrics_rules.py` 极端时间戳相减的 `RuntimeWarning: overflow` 告警，新增专项单测将 `ros1_bag_codec.py`、`export_accel.py`、`router.py` 覆盖率显著拉升；
-  - 录制并嵌入 15 秒本地工作台实操演示 GIF（`docs/assets/robodata-studio-demo.gif`）至中英文 README 首屏。
+### 调整与优化
+- 拆分 `robodata/quality.py`、`cli.py:main`、`dataset.py:load_metadata` 等超长高分支模块与函数，保持外部接口不变；`< 600` 行守卫覆盖全仓源码与测试，Vulture 扫描范围扩大至 `scripts` 与 `tools/conversion`。
+- 精简 `.github/workflows/` 至 4 条流水线，增加同分支并发取消旧任务与 tag 防重复运行规则。
+- Dependabot 切至 `uv` 生态并限制并发提单上限；消除 `robodata/web.py` 硬编码版本号并纳入一致性测试。
 
-## v2.1.2（2026-12-11）· 多格式并行导出（ALOHA HDF5 / LeRobot v2.1 / 变换 v3.0）与大批量 ROS/RLDS 多进程导入
+### 移除
+- 删除 `pyproject.toml` 中除 `tests/**` 外的全部 `C901` 复杂度豁免与 2 处历史死参数。
+- 清理 `docs/assets/` 下 41 个无引用旧图、`spec.md`、`examples/v04-evidence/` 及废弃启动脚本，仓库瘦身逾 13 MB。
 
-- **多格式导出多核并行引擎（`export_parallel.py` + `exporters_extra.py` + `exporter_aloha.py`）**：
-  - **ALOHA HDF5 进程级并行**：新增可序列化数据源描述符 `describe_episode_media` 与 `aloha_hdf5_episode_worker`，按轨迹粒度启用 `ProcessPoolExecutor`（彻底绕开 `libhdf5` 全局 C 锁并并行压 `gzip=1`），100% 保持 4D RGB 张量格式与下游训练兼容；16 核实测 24 条 3 相机轨迹由 `27.40s` 降至 `8.79s`（**3.12×** 加速）；
-  - **LeRobot v2.1 轨迹级多线程并发**：按轨迹并发解码、变换、写 Parquet 与编码 MP4，增加 NVENC 并发硬件编码会话上限保护（`BoundedSemaphore(3)` 防消费级显卡会话打满回退），结果严格按 `episode_index` 保序汇总 `episodes_stats.jsonl`；16 核实测由 `14.86s` 降至 `6.69s`（**2.22×** 加速）；
-  - **带变换（降帧 / 缩放 / 中心裁剪）LeRobot v3.0 相机级并行**：同一轨迹下多路相机通过复用线程池并行解码、PIL 变换与 H.264/NVENC 编码；16 核实测由 `6.09s` 降至 `3.43s`（**1.78×** 加速）。
-- **大批量原生格式多进程导入（`mcap_loader.py` + `ros1_bag_loader.py` + `rlds_loader.py`）**：
-  - 新增大小门限自适应规划器 `select_ingest_process_workers`（Windows 默认 `>= 64 MB`、POSIX `>= 16 MB` 且 `>= 4` 文件），子进程内先将数值矩阵堆叠为连续 NumPy 数组消除 IPC 序列化瓶颈，小批量零启动开销、大批量自动开启 `ProcessPoolExecutor` 按文件/分片并行解码并严格保序；
-  - 统一复用现有 `accel_mode`（`auto` / `gpu` / `cpu_mp` / `cpu_compat`）与可用内存守卫，老旧低配机器或兼容模式自动退回单线程低占用。
+## v2.3.1（2026-12-11）· 红队审查加固、算分口径统一与 `<600` 行门禁
 
-## v2.1.1（2026-12-11）· SO(3)/欧拉角/离散通道语义毛刺修复、k-NN 多峰终点分诊与一线环境零干扰兼容
+### 调整与优化
+- 将前端 4 个超 600 行模块拆分为职责单一子文件，并在 `test_architecture_guards.py` 中启用前端源码 `< 600` 行强制门禁。
+- 统一 `effective_episode_score_and_grade` 与 `getEffectiveEpisodeStatus` 为前后端唯一算分口径，对齐切段、滞后对齐与平滑恢复分值。
 
-- **算法正确性升级（`channel_semantics.py` + `spike_repair.py` + `outcome_triage.py`）**：
-  - **通道语义分型与几何保真毛刺修复**：新增 [channel_semantics.py](robodata/studio/channel_semantics.py)，对末端四元数 4 维组先做 `q ↔ -q` 半球符号连续性对齐（消除双重覆盖假毛刺）并用真 **SLERP 球面线性插值**严格保持单位模长 `||q|| = 1`；对欧拉角通道做 `±π` 相位解卷绕与最短弧插值；对二值/离散夹爪通道禁止跨态线性插值，杜绝捏造物理上不存在的“半开合”指令；
-  - **多工位/多模态任务终点分诊升级**：[outcome_triage.py](robodata/studio/outcome_triage.py) 的 `terminal_pose_outlier` 从全局单中位数升级为纯 NumPy **k-NN 局部近邻距离**（`k=3`），原生支持双工位/多工位多峰任务（如 80%/20% 非对称分拣），消除合法副工位误报同时保持对真实离群失败的检出能力。
-- **架构命名清洁与一线环境兼容性**：
-  - 消除历史版本号路由命名，将 `router_v18.py`、`router_v19.py`、`router_v20.py` 按领域职责规范重命名为 `router_transforms_batch.py`、`router_catalog_spatial.py`、`router_vlm.py`；
-  - [pyproject.toml](pyproject.toml) 依赖下限放宽至 `numpy>=1.26,<3`、`pyarrow>=16,<26`，`frontend/package.json` 放宽至 `node>=20`；中英 README 首屏优先推荐 `uv tool install "robodata-workbench[all]"` / `pipx` 独立隔离安装，彻底避免冲坏一线 ROS 2 Humble / PyTorch `numpy 1.26` 训练环境。
+### 修复
+- Stage-2 深检期间修改自定义规矩改发 `sync` 事件，不再提前切断 SSE 流；部分预览大数据集时保留未加载区间的配方进度；「一键还原」后不再被旧外部进度覆盖。
+- 修复「必含摄像头」逗号输入、畸形 JSON 导入校验与通道越界帧号定位；锁定 `.bat`（CRLF）与 `.command`（LF +x）换行符，桌面快捷方式改用环境变量传参防路径注入。
 
-## v2.1.0（2026-12-11）· 架构大瘦身、4x/5x 高倍速播放根治与全仓质量门禁升级
+## v2.3.0（2026-12-11）· 双击启动、团队进度接力、自定义厂规与固有延迟校准
 
-- **架构瘦身与死代码清零（净删 `-12,000+` 行）**：
-  - 彻底移除历史 Legacy 套装 A（`robodata_business/`、`robodata/business/`、26 条已废弃旧 API 路由、10 个废弃编排模块、15 个旧测试与 15 个僵尸验收脚本），完整保留全部 Studio 能力、CLI 质量工具套（`open` / `check` / `inspect` / `doctor` / `merge` / `verify-fixtures` / `adapters` / `gc` / `status`）与 `action.yml`；
-  - [robodata/web.py](robodata/web.py) 从 652 行瘦身至 162 行；独立迁移 `tools/conversion/unit_journal.py` 保障离线转换续跑零回归；
-  - 开启 Vite `build.emptyOutDir` 并新增 `scripts/sync_frontend_dist.py`，`robodata/_frontend_dist/assets/` 从 188 个历史堆积文件（`8.55 MB`）净化为 20 个纯净产物（`~890 KB`，体积下降约 90%）；新增内联 SVG favicon 消除浏览器 `/favicon.ico` 404 噪音。
-- **高倍速播放（4x / 5x）与真机浏览流畅度根治**：
-  - **单通道原子切图防冻帧（`LatestFrameImage.tsx`）**：为 HDF5 / MCAP / RLDS / ROS1 / PyAV 逐帧流引入单通道离屏加载锁（每路相机同一时刻至多 1 个在途请求），4x/5x 或快速拖动进度条时不再掐断在途请求，自动跳过过期中间帧直追最新帧，彻底消除画面冻死与 6 连接池拥堵；
-  - **共享播放引擎与 MP4 防 Seek 锁死（`useStudioPlayback.ts`）**：统一 `SimpleVideoPlayer` 与 `CameraStage` 播放时钟，MP4 `<video>` 增加 `!seeking` 守卫、`350 ms` 纠偏冷却与按倍速缩放容差，修复单路放大重挂载暂停、首帧负 `dt` 倒退、单帧裁剪 60Hz 刷 seek 与专业版逐帧步进冲突；暂停态预取增加 `120 ms` 防抖；
-  - **后端单帧 HDF5 同帧多相机共享读取预热（`hdf5_per_frame.py`）**：`PerFrameHdf5FrameProvider.link_siblings()` 让同一帧的多路相机只打开 1 次 `.hdf5` 文件即预热同帧全部相机 LRU 缓存（容量扩至 160 帧），大幅减少并发 HDF5 全局锁争用；
-  - **3D 轨迹离屏缓存（`SpatialTrajectory3D.tsx`）**：静态 3D 坐标系与轨迹预渲染至离屏 Canvas，播放时仅做 `drawImage` + `O(log N)` 播放头叠加，深度伪彩同步接入 `LatestFrameImage`。
-- **可维护性、可观测性与界面减负**：
-  - **全仓模块瘦身与复杂度治理**：后端全部 49 个 Studio 模块 `< 600` 行且全仓 Ruff 圈复杂度 `C901 <= 20`（拆解 24 个超复杂函数，最高复杂度由 93 降至 ≤20）；前端所有组件/Hook `< 600` 行；
-  - **顶栏减负、两级设置与 100% 双语收口**：简版/专业版顶栏共享「工具箱」下拉菜单（资产库 / 多库合并 / 批处理队列 / VLM 助手）；设置弹窗重构为「常用设置」与「高级与集成」两级页签并补齐加载失败显式错误态；全量 28 个含中文前端组件 100% 接入 `useI18n`；
-  - **结构化脱敏轮转日志（`logging_utils.py`）**：清零后端 22 处宽泛 `except Exception: pass/continue`，统一写入 `~/.robodata/logs/studio.log`（5 MB × 3 轮转），采用 `_RedactingFormatter` 对日志正文、JSON 带引号密钥、Base64 Bearer Token 与异常堆栈全量脱敏；`Dockerfile` 补齐 `--extra all` 开箱支持 HDF5 与 MCAP。
-- **自动化防退化门禁与开源社区基础设施**：
-  - 接入 **Ruff `C901 <= 20` + Vulture + Knip + 6 项架构硬契约守卫测试（`tests/test_architecture_guards.py`）+ 零 Mock 真实后端 Playwright E2E（`live-backend.spec.ts`）** 并配置进 GitHub Actions；
-  - 仓库默认主页切回英文 `README.md`（顶部显眼切换 `README.zh-CN.md`），新增公开路线图 [docs/ROADMAP.md](docs/ROADMAP.md) 与贡献指南 [CONTRIBUTING.md](CONTRIBUTING.md)。
+### 新增
+- 顶栏新增「保存/接力进度」按钮，支持导入/导出几 KB 的 `.json` 进度文件及按需写入 `.robodata_recipe.json`，原目录保持默认只读；多机冲突时弹出二选一防覆盖提示。
+- 设置中心新增零代码「自定义检查规矩」，支持配置时长、帧数、必含摄像头与通道数值上下限，纯 JSON 导入导出不执行外部脚本。
+- 新增 `launchers/启动RoboData工作台.bat`、`Start-RoboData.command` 双击启动器与 `robodata desktop-shortcut` 桌面图标生成功能。
 
-## v2.0.1（2026-12-09）· 全仓功能审查、死代码清理与前后端一致性加固
+### 调整与优化
+- `custom_rules.py` 自动识别整批一致的 `2~4` 帧机型固有微延迟（蓝色提示不扣分，单条异常仍照常告警），演示集均分回归 `89+`。
+- `action_conflicts` 改用多步真实位移向量与视觉阶段门控，消除归零位与重力悬停误报。
 
-- **数据安全与核心功能缺陷修复（后端）**：
-  - **设置「一键清理缓存」不再误删筛选配方与字段映射**：`inspect_cache_usage` 与 `clear_ephemeral_caches` 改用独立 `_UI_CLEARABLE_CACHE_ENTRIES`（仅清 `hdf5_index`、`studio_demo_v1`、`studio_recent.json`），严格保留用户 `studio_recipes/` 与 `studio_mappings/`；
-  - **多格式/变换导出准确性全面修复（`transforms.py` / `exporters_extra.py`）**：`iter_episode_rgb_frames` 尊重 `to_timestamp` 上界防止共享 MP4 跨轨迹串帧，EOF 缺失超过 2 帧显式报错；修复 `lerobot_v3` 的 `data/chunk_index`、`lerobot_v21` 的 `video_info` 字段键与 `dense_task_index` 切段对齐；为 GPU 编码补齐 `yuv420p` 转换与首帧回退 `libx264`；`aloha_hdf5` 跳过无意义 GPU 探测并正确标注 `ALOHA HDF5 流式写入`；非 v3 格式报告 `ts_verify` 明确标注 `SKIPPED` 而非假 `PASS`；
-  - **批处理队列真实深检与坏片剔除（`batch_queue.py`）**：开启 `align_tail` 或 `drop_bad` 时自动等待 Stage-2 视频深度扫描完成；`drop_bad` 同时剔除硬故障与 `<60` 分轨迹；继承全局 `default_min_frames`/`accel_mode` 并严格校验模板参数；
-  - **质检预设与设置真生效（`metrics.py` / `engine.py` / `settings.py` / `merge.py`）**：`open_dataset` 单次读取配置并传入 `analyze_episode_table`（不再在每条轨迹内反复读盘和写 `os.environ`）；`inspect_profile` 同时控制 `high_action_jerk` 与 `gripper_chatter`；`idle_trim_sensitivity` 按帧率比例缩放阈值；修复 `clear_vlm_api_key` / `clear_hf_token` 环境变量清理与 `video_preset` 覆盖逻辑；
-  - **3D 轨迹、资产库、VLM 与路由一致性修复（`router*.py` / `spatial_viz.py` / `vlm_engine.py` / `asset_catalog.py` / `mcap_loader.py` / `rlds_loader.py` / `demo_data.py`）**：统一全量本地路径接口的远程访问保护与集中式 UNC 校验（`fs.py`）；`trajectory3d` 实时应用飞点修复与裁剪范围；`frame-colormap` 缓存前钳位帧号；`vlm/triage` 与 `vlm/search` 按有效分评判且修复 `"high quality"` 误命中 `high_action_jerk`；`asset_catalog` 识别 `MERGE_REPORT.json`、保留用户自定义标签并在重扫时自动清理已删除目录；MCAP 补齐 `16uc1`/`mono16` 深度图解码；RLDS 相机去重并重置步流任务名。
-- **前端交互、表单校验、未接线功能补全与死代码清理**：
-  - **补全未接线能力**：资产库弹窗（`AssetLibraryModal`）正式接入 `PATCH /api/studio/catalog/{id}/tags` 支持行内增删自定义标签并显示扫描计数；VLM 弹窗展示 `VLM 视觉` / `离线运动学降级` 模式徽章、抽帧列表与降级原因；专业模式导出补全 Toast 反馈与 HF 上传命令复制；
-  - **修复高频交互与状态漂移**：修复 `default_ui_mode` 启动即被 `localStorage` 覆盖的问题；`useCurationSession` 乐观更新失败自动回滚并阻止误报绿 Toast；`useSessionStream` 断流自动降级轮询；修复拖拽 `<input type="range">` 导致专业模式快捷键失效；保留批处理/合并弹窗草稿状态；专业模式轨迹列表与诊断栏改用 `getEffectiveEpisodeStatus` 实时同步修复后得分；
-  - **表单校验与一致性**：导出/变换/合并/设置/目录浏览器统一补齐 `target_fps`、配对 `resize_width/height`、`min_frames`、`val_ratio`、`https://` URL 与非法目录名校验；跨格式或启用变换时禁用极速硬链接按钮；设置中清除凭证与测试 VLM 仅局部 PATCH 对应字段；
-  - **清理死代码与无用依赖**：删除后端死函数 `probe_hardware_h264_encoder`、重复 UNC 辅助函数及无效字段回退；移除前端未使用的 `@radix-ui/react-tabs`、`@radix-ui/react-tooltip`、未导出使用的 `DialogTrigger`/`DialogClose` 与重复死分支。
+## v2.2.0（2026-12-11）· 23 项具身质检规则与四维健康引擎
 
-## v2.0.0（2026-12-09）· 旗舰 2.0：可插拔 VLM 多模态 AI 数据助手（2×2 关键帧拼图推理、自动切段、自然语言语义检索）
+### 新增
+- 新增物理控制质检（`state_action_lag`、`action_tracking_stall`、`joint_limit_saturation`、SPARC & LDJ 平滑度）、视觉质检（模糊/曝光/遮挡骤变）及按需 2 fps 深度视觉精扫接口。
+- 新增数据集级毒性诊断：状态–动作多模态冲突检测、8×8 工作空间覆盖热力图与多样性引导去重。
+- Recipe 升级至 `schema_version: 3`，新增 `lag_shifts` 滞后对齐与几何保真 `smooth_configs` Savitzky-Golay 平滑，导出保留视频零拷贝硬链接。
+- 首屏评分卡与报告升级为四维具身健康评分；新增基准脚本 `scripts/bench_v220_qc_accuracy.py` 与 `docs/QC_BENCHMARK.md`（6 类合成故障 100.0% F1）。
 
-- **可插拔 VLM 多模态引擎（`vlm_engine.py` + `router_v20.py` + `VlmAssistantModal.tsx`，零新增重型 SDK 依赖）**：
-  - **OpenAI 兼容 REST 统一接入**：在「⚙️ 全局设置 → VLM AI 助手」内置一键预设，支持本地 **Ollama**（`http://127.0.0.1:11434/v1`）、**vLLM / LM Studio**，以及云端 **通义千问 Qwen-VL / Gemini / OpenAI**；API 密钥严格掩码脱敏，云端强制 HTTPS 且防御云元数据 SSRF 与重定向跳转，内置「保存并测试连通性」测速；
-  - **2×2 关键帧拼图低成本视觉推理**：每条轨迹自动采样 4 个关键帧拼合为单张带帧号标注的 `640×480` JPEG 拼图（Token 成本直降 75%），支持 **VLM 视觉成败复核**（`POST /api/studio/sessions/{id}/vlm/triage`）与 **VLM 自动切分子任务建议**（`POST /api/studio/sessions/{id}/vlm/auto-segment`，非破坏预览 + 一键应用 + `Ctrl+Z` 可撤销）；
-  - **优雅离线降级与双语自然语言语义检索**：未配置任何 API Key 或本地模型时自动降级为离线运动学与规则启发式复核/切段；新增 `POST /api/studio/sessions/{id}/vlm/search`，支持中英自然语言搜索轨迹与关键帧（如“高频抖动”、“头尾发呆”、“单帧飞点”、“疑似失败”、“高分优质”或任意任务词）并一键精准跳转。
-- **2.0 完整产品闭环（`v1.6.1 → v2.0.0` 全链路成型）**：
-  - 集**多格式零拷贝只读打开 + 17 项质检与第 3 层成败初筛 + 3D 空间轨迹与深度伪彩 + VLM AI 助手 + 后处理变换工具箱（降频/缩放/单位/Delta）+ 多格式导出（LeRobot v3.0 / v2.1 / ALOHA HDF5）+ 跨硬件自适应 GPU/多进程加速 + 多目录批处理队列 + 本地/NAS 资产库与血缘追踪 + 全局设置中心**于一体。
+## v2.1.4（2026-12-11）· 总目录递归扫描与合并精准报错
+
+### 新增
+- 新增 `fs_discover.py` 与 `GET /api/studio/fs/discover`，支持 4 层纯元信息递归扫描并识别全部 5 类本地格式。
+- 统一 `DatasetDiscoverView.tsx` 搜索/格式过滤/全选多选器，接入首页导入、多批次合并与批处理队列三个入口。
+
+### 调整与优化
+- `merge_probe.py` 合并预检改为逐行指明具体非 LeRobot 格式或多子集父目录及处理提示。
+
+## v2.1.3（2026-12-11）· 双臂多 Topic MCAP、修复对比叠图与实操 GIF
+
+### 新增
+- 打通嵌套 `ros2 bag record` 多 Topic `.mcap` 导入与 `dual_arm_mcap` 自动预设；新增 `clock_mode` 支持高频关节向主相机时钟对齐。
+- 时间轴新增「修复对比」开关，同屏叠加修复前毛刺虚线与修复后落点。
+- CI 新增 `Python 3.10 + numpy 1.26` 最低兼容矩阵；中英文 README 首屏嵌入 15 秒实操演示 GIF。
+
+### 修复
+- 修复 `metrics_rules.py` 极端时间戳相减的 `RuntimeWarning: overflow` 告警，补充多模块单测提升覆盖率。
+
+## v2.1.2（2026-12-11）· 多格式并行导出与大批量多进程导入
+
+### 调整与优化
+- ALOHA HDF5 改用按轨迹 `ProcessPoolExecutor` 并行（24 条 3 摄提速 `3.12×`）；LeRobot v2.1 启用轨迹级多线程并限制 NVENC 并发会话（提速 `2.22×`）；带变换 v3.0 启用相机级并行（提速 `1.78×`）。
+- MCAP、ROS 1 bag 与 RLDS 大批量导入接入自适应多进程规划器 `select_ingest_process_workers`，小批量零开销、大批量保序并行。
+
+## v2.1.1（2026-12-11）· 几何保真毛刺修复、k-NN 终点分诊与依赖放宽
+
+### 调整与优化
+- `channel_semantics.py` 对四元数使用半球对齐与 SLERP 插值、对欧拉角做相位解卷绕、对离散夹爪禁用跨态线性插值。
+- `outcome_triage.py` 的 `terminal_pose_outlier` 升级为纯 NumPy k-NN 局部近邻距离，兼容多工位多峰任务。
+- 历史版本路由按职责重命名为 `router_transforms_batch.py`、`router_catalog_spatial.py`、`router_vlm.py`；放宽 `numpy>=1.26,<3`、`pyarrow>=16,<26` 与 `node>=20` 下限，README 优先推荐 `uv tool` / `pipx` 隔离安装。
+
+## v2.1.0（2026-12-11）· 架构大瘦身、高倍速播放根治与门禁升级
+
+### 新增
+- 接入 Ruff `C901 <= 20`、Vulture、Knip、`test_architecture_guards.py` 与零 Mock Playwright E2E，并配置进 GitHub Actions。
+- 新增结构化脱敏轮转日志 `logging_utils.py`、`docs/ROADMAP.md` 与 `CONTRIBUTING.md`。
+
+### 调整与优化
+- `LatestFrameImage.tsx` 引入单通道离屏加载锁消除 4x/5x 播放冻帧；`useStudioPlayback.ts` 统一播放时钟并修复 MP4 seek 锁死；单帧 HDF5 共享读取预热缓存；3D 轨迹增加离屏缓存。
+- 后端全部 Studio 模块与前端组件收敛至 `< 600` 行并完成双语收口；顶栏聚合「工具箱」下拉菜单，设置弹窗改为两级页签；默认主页切回英文 `README.md`。
+- 开启 Vite `emptyOutDir` 并新增 `sync_frontend_dist.py`，前端静态产物由 `8.55 MB` 降至 `~890 KB`。
+
+### 修复
+- 清零后端 22 处宽泛 `except Exception: pass/continue`；新增内联 SVG favicon 消除 `/favicon.ico` 404；`Dockerfile` 补齐 `--extra all`。
+
+### 移除
+- 移除历史 Legacy 套装 A（`robodata_business/`、`robodata/business/`、26 条废弃路由、15 个旧测试与 15 个旧脚本），净删 `12,000+` 行代码；`robodata/web.py` 由 652 行瘦身至 162 行。
+
+## v2.0.1（2026-12-09）· 全仓审查修复与死代码清理
+
+### 新增
+- 资产库弹窗接入 `PATCH /api/studio/catalog/{id}/tags` 自定义标签管理；VLM 弹窗展示模式徽章、抽帧列表与降级原因；专业模式导出补全 Toast 反馈与 HF 上传命令复制。
+
+### 调整与优化
+- 统一全量本地路径接口远程保护与 UNC 校验；`open_dataset` 单次读配置传递；导出、合并、设置与目录浏览表单补齐完整校验；跨格式或启用变换时禁用硬链接按钮。
+
+### 修复
+- 「一键清理缓存」改用独立白名单，不再误删 `studio_recipes/` 与 `studio_mappings/`。
+- 修复 `iter_episode_rgb_frames` 跨轨迹串帧、多格式元数据键位、GPU `yuv420p` 回退、批处理队列未等 Stage-2 完成及 `vlm/search` `"high quality"` 误命中。
+- 修复 `default_ui_mode` 被 `localStorage` 覆盖、乐观更新失败未回滚、SSE 断流未降级轮询与专业模式得分未实时同步。
+
+### 移除
+- 删除死函数 `probe_hardware_h264_encoder`、重复 UNC 辅助函数及前端未使用依赖 `@radix-ui/react-tabs`、`@radix-ui/react-tooltip`。
+
+## v2.0.0（2026-12-09）· 可插拔 VLM 多模态 AI 数据助手
+
+### 新增
+- 新增 OpenAI 兼容可插拔 VLM 引擎 `vlm_engine.py`（支持 Ollama、vLLM、LM Studio 及云端 Qwen-VL / Gemini / OpenAI），配备密钥脱敏、SSRF 防护与连通性测试。
+- 支持 2×2 关键帧拼图低成本视觉推理（成败复核、可撤销自动切段），无 Key 时自动降级为离线运动学启发式模式，并新增中英自然语言语义检索。
+
+---
+
+> 以下为 v1.x / v0.x 历史归档记录。
 
 ## v1.9.0（2026-12-09）· 3D 空间轨迹与深度伪彩联动、多数据集资产库与自动血缘追踪
 
@@ -296,7 +283,7 @@
 ## v1.6.1（2026-12-09）· 多相机并行导出流水线、在线 RGB 统计加速与实时导出进度条
 
 - **帧型/视频源导出算子全链路提速（零新增第三方依赖，`export_pipeline.py` + `exporter.py` + `lerobot_stats.py`）**：
-  - **消除导出后全量重解码算 `stats.json`**：新增 `OnlineRgbStatsAccumulator`，在物理编码循环内顺手按步长抽样累计 RGB 均值/方差/极值（耗时从数秒~数分钟降至 `< 15 ms`）；逻辑导出与合并场景 `_sample_video_rgb_stats` 改用 keyframe `seek()` 稀疏跳采，彻底告别长视频 $O(N)$ 全量顺序解码；
+  - **消除导出后全量重解码算 `stats.json`**：新增 `OnlineRgbStatsAccumulator`，在物理编码循环内顺手按步长抽样累计 RGB 均值/方差/极值（耗时从数秒~数分钟降至 `< 15 ms`）；逻辑导出与合并场景 `_sample_video_rgb_stats` 改用 keyframe `seek()` 稀疏跳采，彻底告别长视频 `O(N)` 全量顺序解码；
   - **单次打开 HDF5 零锁争抢 + 多相机并行解码与 H.264 编码**：逐帧 HDF5 每帧仅 open/close 1 次读取全路相机，多帧 HDF5 每轨迹仅 open 1 次；主线程零 `libhdf5` 锁争抢将紧凑原始载荷直接送入每路相机独立后台线程（有界队列 `maxsize=32`）并行完成零冗余 JPEG 解码（仅非 RGB 时 `convert("RGB")`）+ `libx264`（默认 `preset=veryfast`，支持 `ROBODATA_VIDEO_PRESET` 覆盖）编码，实测 4×100×4 路 640×480 逐帧 HDF5 端到端导出提速 **2.9×–3.5×**（`15.7 s → 4.45 s` / `359` 相机帧/秒），且缓冲内存降低 25 倍；
   - **物理重切零 `YUV→RGB→YUV` 往返 + Parquet 向量化写盘**：`_encode_trimmed_video_segment` 直接 `frame.reformat(..., format="yuv420p")` 并重置 `out_frame.time_base` 对齐输出流，视频源物理重切同步多相机并行；`observation.state` / `action` 改用 `pa.ListArray.from_arrays` 零 Python 循环写入。
 - **实时导出进度条与跨盘拷贝预警（`GET /api/studio/sessions/{id}/export-progress` + `StepExportPage`）**：
