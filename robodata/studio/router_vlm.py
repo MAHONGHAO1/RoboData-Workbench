@@ -59,7 +59,7 @@ def _replace_flagged_slots_qa(
     lo: int,
     hi: int,
 ) -> tuple[list[bytes], list[int]]:
-    if len(frames) < 4:
+    if len(frames) < 3:
         return frames, valid_indices
     grays = [_decode_gray_320x180(raw) for raw in frames]
     if any(g is None for g in grays):

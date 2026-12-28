@@ -166,12 +166,10 @@ def select_motion_inflection_indices(
         c2 = max(c1 + 1, (2 * n) // 3) if n >= 3 else max(1, n - 1)
         return {"indices": list(range(n)), "heuristic_cuts": [c1, c2, min(n - 1, c2 + 1)] if n >= 4 else [c1]}
 
-    use_qa = clean_indices is not None and 0 < len(clean_indices) < n
-    clean_list = sorted({max(0, min(n - 1, int(i))) for i in clean_indices}) if clean_indices else list(range(n))
-    if not clean_list:
-        clean_list = list(range(n))
-        use_qa = False
-    clean_set = set(clean_list)
+    clean_set = {max(0, min(n - 1, int(i))) for i in clean_indices} if clean_indices else set(range(n))
+    use_qa = clean_indices is not None and 0 < len(clean_set) < n
+    if not clean_set:
+        clean_set = set(range(n))
     sharp_arr = (
         np.asarray(sharpness, dtype=np.float64)
         if (sharpness is not None and len(sharpness) == n)
@@ -179,6 +177,16 @@ def select_motion_inflection_indices(
     )
 
     safe_fps = max(1.0, float(fps or 30.0))
+    snap_win = max(6, int(round(0.85 * safe_fps)))
+    if n < 7:
+        c1 = max(1, n // 3)
+        c2 = max(c1 + 1, (2 * n) // 3)
+        c3 = min(n - 1, c2 + 1)
+        raw_targets = [0, n // 2, n - 1] if k_eff == 3 else [int(round(v)) for v in np.linspace(0, n - 1, k_eff)]
+        base_targets = _dedup_targets_distance(raw_targets, n, k_eff)
+        selected = _substitute_flagged_locally(base_targets, clean_set, sharp_arr, n, k_eff, snap_win) if use_qa else base_targets
+        return {"indices": selected, "heuristic_cuts": [c1, c2, c3]}
+
     speed_raw = _compute_motion_speed_curve(
         n,
         state=state,
@@ -231,7 +239,6 @@ def select_motion_inflection_indices(
         raw_targets = [int(np.searchsorted(cum_arc, g_val)) for g_val in goals]
 
     base_targets = _dedup_targets_distance(raw_targets, n, k_eff)
-    snap_win = max(6, int(round(0.85 * safe_fps)))
     selected = _substitute_flagged_locally(base_targets, clean_set, sharp_arr, n, k_eff, snap_win) if use_qa else base_targets
     return {
         "indices": selected,
