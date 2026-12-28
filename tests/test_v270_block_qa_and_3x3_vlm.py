@@ -319,3 +319,12 @@ def test_short_clips_duplicate_clean_indices_and_1x3_triage(monkeypatch: pytest.
     )
     assert res_tri["mode"] == "vlm"
     assert any("1x3 chronological keyframes" in txt for txt in captured)
+
+    # Bimanual L->R spatial/arm handoff DP regression
+    from robodata.studio.keyframe_sampler import find_bimanual_handoff_dp
+
+    e_l = np.concatenate([np.ones(70), np.zeros(50)])
+    e_r = np.concatenate([np.zeros(70), np.ones(50)])
+    ho = find_bimanual_handoff_dp(e_l, e_r, fps=30.0)
+    assert abs(ho - 70) <= 3
+    assert find_bimanual_handoff_dp(np.array([1.0, 0.0]), np.array([0.0, 1.0])) == 1

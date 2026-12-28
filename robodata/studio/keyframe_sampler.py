@@ -293,3 +293,36 @@ def build_episode_montage_jpeg(
     out = io.BytesIO()
     canvas.save(out, format="JPEG", quality=82)
     return out.getvalue()
+
+
+def find_bimanual_handoff_dp(
+    left_energy: np.ndarray,
+    right_energy: np.ndarray,
+    *,
+    fps: float = 30.0,
+    lo: int | None = None,
+    hi: int | None = None,
+) -> int:
+    """Exact O(T) 2-state change-point DP locating the Left-to-Right bimanual handoff frame."""
+    n = min(len(left_energy), len(right_energy))
+    if n <= 2:
+        return max(0, n // 2)
+
+    def _smooth_z(arr: np.ndarray) -> np.ndarray:
+        x = np.nan_to_num(np.asarray(arr[:n], dtype=np.float64), nan=0.0, posinf=0.0, neginf=0.0)
+        win = max(3, int(round(0.35 * max(1.0, float(fps or 30.0)))) | 1)
+        if win > n:
+            win = max(1, n - (1 - n % 2))
+        sm = np.convolve(x, np.ones(win, dtype=np.float64) / float(win), mode="same") if win > 1 else x
+        mu = float(np.mean(sm))
+        sd = float(np.std(sm))
+        return (sm - mu) / max(sd, 1e-6)
+
+    contrast = _smooth_z(left_energy) - _smooth_z(right_energy)
+    lo_i = max(1, int(round(0.15 * n))) if lo is None else max(1, min(n - 2, int(lo)))
+    hi_i = min(n - 1, int(round(0.85 * n))) if hi is None else max(lo_i + 1, min(n - 1, int(hi)))
+    seg = contrast[lo_i:hi_i]
+    if seg.size < 2:
+        return (lo_i + hi_i) // 2
+    cs = np.cumsum(seg)
+    return int(lo_i + int(np.argmax(2.0 * cs - cs[-1])))
