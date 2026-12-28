@@ -153,6 +153,36 @@ def test_montage_grid_shapes_and_motion_inflection_sampler():
     assert target_to_flag not in res_qa["indices"]
     assert idxs[0] in res_qa["indices"] and idxs[-1] in res_qa["indices"]
 
+    # Curve-preserving QA swap-only regression: a flagged mid-motion span in visual embeddings
+    # must NOT distort raw motion valleys (unlike legacy chord interpolation), yet still swaps out bad tiles
+    angles = np.cumsum(np.where((np.arange(n) >= 54) & (np.arange(n) <= 64), 0.005,
+                                np.where((np.arange(n) >= 130) & (np.arange(n) <= 138), 0.005, 0.08)))
+    vis_emb = np.stack([np.cos(angles), np.sin(angles), np.zeros(n), np.zeros(n)], axis=1).astype(np.float32)
+    flagged_mid = set(range(82, 108))
+    clean_mid = [i for i in range(n) if i not in flagged_mid]
+    res_vis_raw = vlm_engine.select_motion_inflection_indices(n, k=9, fps=30.0, visual_embeds=vis_emb)
+    res_vis_qa = vlm_engine.select_motion_inflection_indices(
+        n, k=9, fps=30.0, visual_embeds=vis_emb, clean_indices=clean_mid, sharpness=np.ones(n) * 80.0
+    )
+    assert res_vis_qa["heuristic_cuts"] == res_vis_raw["heuristic_cuts"]
+    assert all(i not in flagged_mid for i in res_vis_qa["indices"])
+
+    # Decoupled 1x3 mode (k=3 -> [0, t_grasp, n-1]) with clean terminal substitution & 960x240 auto-grid
+    clean_no_tail = list(range(0, n - 8))
+    res_3f = vlm_engine.select_motion_inflection_indices(
+        n, k=3, fps=30.0, state=state, clean_indices=clean_no_tail, sharpness=np.ones(n) * 90.0
+    )
+    assert len(res_3f["indices"]) == 3
+    assert res_3f["indices"][0] == 0
+    assert 48 <= res_3f["indices"][1] <= 72
+    assert res_3f["indices"][2] < n - 8
+    m3 = vlm_engine.build_episode_montage_jpeg(
+        [_make_jpeg((10, 20, 30)), _make_jpeg((80, 150, 60)), _make_jpeg((200, 100, 50))],
+        res_3f["indices"],
+    )
+    with Image.open(io.BytesIO(m3)) as im:
+        assert im.size == (960, 240)
+
     # Lightweight pure-NumPy visual embeddings return finite L2-normalized vectors
     emb = vlm_engine.compute_lightweight_visual_embeddings([_make_jpeg((40, 90, 140)), _make_jpeg((180, 60, 30))])
     assert emb.shape == (2, 768)

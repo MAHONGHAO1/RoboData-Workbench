@@ -258,3 +258,21 @@ Block-QA avoided **`9/9`** terminal freeze injections (`0/9` missed) and **`27/2
   - **`ours_qa_motion_3x3`**: **`32/36`**, balanced acc **`88.89%`**, macro-F1 **`88.75%`**, `18/18` success recall, `14/18` failure recall, `4/18` false successes.
 
 ![Three-condition VLM pre-annotation and CPU-valley ablation across Gemma-4-26B and Gemini-3.1-Flash-Lite](assets/vlm-preannotation-bench-en.png)
+
+### 8.5 QA-Motion Synergy Root-Cause Fix & 1×3 Decoupled Semantics (`666` Cloud VLM Evaluations)
+
+A controlled 4-way mechanism ablation across all `202` episodes and `666` cloud VLM evaluations (`342` Gemma-4-26B + `324` Gemini-3.1-Flash-Lite) traced the Cond B drop of the earlier linear-interpolation QA variant (`ours_qa_motion_3x3`) to hypersphere chord-speed collapse: interpolating unit visual embeddings across a flagged span lowers chord velocity below true arc speed, creating artificial low-speed valleys inside corrupted spans (`191/202` episodes pulled into flagged windows; 202-ep CPU BF1 dropped `65.68% → 49.50%`).
+
+Switching RoboData's sampler to **curve-preserving local substitution (`qa_swap_only_3x3`)** keeps the unmodified raw motion speed curve for valley search and substitutes only keyframes landing on flagged frames, while **`decoupled_cpu_vlm_3f`** adds clean initial frame `#0` to form a `1×3` (`960×240`) semantic strip `[0, t_grasp, n-1]`:
+
+| Method | 202-ep CPU Cond B BF1 / Bad Tiles | Gemma Cond B mIoU / BF1 / Sem | Gemini Cond B mIoU / BF1 / Sem | Gemma Cond C mIoU / BF1 / Sem | Gemini Cond C mIoU / BF1 / Sem |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `motion_no_qa_3x3` | 65.68% / 14.25% | 53.07% / 50.00% / 83.3% | 60.12% / 61.11% / 97.2% | 52.78% / 49.07% / 72.2% | 62.56% / 64.81% / 100.0% |
+| `ours_qa_motion_3x3` (legacy interp) | 49.50% / 0.83% | 50.71% / 39.81% / 75.0% | 57.72% / 50.93% / 100.0% | 51.67% / 51.85% / 77.8% | 60.21% / 68.52% / 97.2% |
+| **`qa_swap_only_3x3` (new default)** | **65.68% / 1.10%** | **53.71% / 48.15% / 80.6%** | **61.46% / 63.89% / 100.0%** | **52.92% / 49.07% / 80.6%** | **62.17% / 64.81% / 100.0%** |
+| `qa_masked_3x3` (hard mask) | 69.47% / 0.99% | 51.08% / 43.52% / 72.2% | 59.78% / 56.48% / 97.2% | 48.32% / 43.52% / 83.3% | 56.92% / 57.41% / 97.2% |
+| `decoupled_cpu_vlm_2f` | 49.50% / 1.73% | 59.13% / 55.56% / 61.1% | 59.13% / 55.56% / 77.8% | 62.10% / 72.22% / 75.0% | 62.10% / 72.22% / 80.6% |
+| **`decoupled_cpu_vlm_3f` (1×3 strip)** | **69.47% / 1.16%** | **62.87% / 69.44% / 86.1%** | **62.87% / 69.44% / 86.1%** | **59.75% / 70.37% / 83.3%** | **59.75% / 70.37% / 94.4%** |
+
+- **3×3 Synergy Verified**: `qa_swap_only_3x3` significantly beats legacy interpolation under Cond B on both Gemma (`+3.00 pp` mIoU `p=0.0186`, `+8.33 pp` BF1 `p=0.0225`) and Gemini (`+3.74 pp` mIoU `p=0.0222`, `+12.96 pp` BF1 `p=0.0149`), eliminates the prior negative 2×2 interaction (`p=0.0396 → p=0.6945`), and preserves `0/51` missed terminal freezes across all `202` episodes (vs. `51/51` without QA).
+- **1×3 Decoupled Semantics Verified**: Adding frame `#0` lifts Gemma semantic accuracy across Cond A/B/C from `63.9% / 61.1% / 75.0%` to **`83.3% / 86.1% / 83.3%`** (`+48` tokens, `625` vs. `1,021` for 3×3; `xArm` `100.0%` across all 3 conditions) and Gemini from `77.8% / 77.8% / 80.6%` to **`88.9% / 86.1% / 94.4%`** (`+24` tokens, `1,423` vs. `1,827` for 3×3).

@@ -116,23 +116,14 @@ def _compute_motion_speed_curve(
     state: np.ndarray | None,
     action: np.ndarray | None,
     visual_embeds: np.ndarray | None,
-    clean_list: list[int],
-    use_qa: bool,
 ) -> np.ndarray:
-    c_first, c_last = clean_list[0], clean_list[-1]
     parts: list[np.ndarray] = []
 
     if visual_embeds is not None and visual_embeds.ndim == 2 and visual_embeds.shape[0] == n:
         work = np.nan_to_num(visual_embeds.astype(np.float64), nan=0.0, posinf=0.0, neginf=0.0)
-        if use_qa and 2 <= len(clean_list) < n:
-            c_arr = np.asarray(clean_list, dtype=np.float64)
-            t_all = np.arange(n, dtype=np.float64)
-            for dim in range(work.shape[1]):
-                work[:, dim] = np.interp(t_all, c_arr, work[clean_list, dim])
-            work /= np.maximum(1e-8, np.linalg.norm(work, axis=1, keepdims=True))
         v_vis = np.zeros(n, dtype=np.float64)
         v_vis[1:] = np.linalg.norm(work[1:] - work[:-1], axis=1)
-        valid_vis = v_vis[max(1, c_first + 1) : max(2, c_last + 1)] if (use_qa and c_last > c_first + 2) else v_vis[1:]
+        valid_vis = v_vis[1:]
         v_scale = max(1e-6, float(np.percentile(valid_vis, 95))) if len(valid_vis) > 0 else 1.0
         parts.append(v_vis / v_scale)
 
@@ -193,29 +184,23 @@ def select_motion_inflection_indices(
         state=state,
         action=action,
         visual_embeds=visual_embeds,
-        clean_list=clean_list,
-        use_qa=use_qa,
     )
     win = max(3, int(round(0.25 * safe_fps)) | 1)
     speed = np.convolve(speed_raw, np.ones(win) / float(win), mode="same")
 
-    c_first, c_last = clean_list[0], clean_list[-1]
-    search_lo = c_first if (use_qa and c_last - c_first >= max(8, k_eff)) else 0
-    search_hi = c_last if (use_qa and c_last - c_first >= max(8, k_eff)) else n - 1
-    active_rel = np.where(speed[search_lo : search_hi + 1] >= 0.16)[0]
-    t_on = (search_lo + int(active_rel[0])) if len(active_rel) >= 4 else int(n * 0.08)
-    t_off = (search_lo + int(active_rel[-1])) if len(active_rel) >= 4 else min(search_hi, int(n * 0.92))
+    active_rel = np.where(speed >= 0.16)[0]
+    t_on = int(active_rel[0]) if len(active_rel) >= 4 else int(n * 0.08)
+    t_off = int(active_rel[-1]) if len(active_rel) >= 4 else int(n * 0.92)
     span = max(max(8, k_eff), t_off - t_on)
 
-    w1_lo = min(max(search_lo, n - 6), max(search_lo, t_on + int(span * 0.18)))
-    w1_hi = min(max(w1_lo + 3, search_hi - 3), max(w1_lo + 3, t_on + int(span * 0.48)))
+    w1_lo = min(n - 6, t_on + int(span * 0.18))
+    w1_hi = min(n - 4, max(w1_lo + 3, t_on + int(span * 0.48)))
     w1_hi = max(w1_lo + 1, min(n - 4, w1_hi))
     t_grasp = w1_lo + int(np.argmin(speed[w1_lo:w1_hi]))
 
     gap_min = max(3, int(0.15 * safe_fps))
-    w2_lo = min(max(search_lo, n - 4), max(t_grasp + gap_min, t_grasp + int(span * 0.20)))
-    w2_hi_cap = min(n - 2, search_hi) if (use_qa and search_hi > w2_lo + 2) else (n - 2)
-    w2_hi = min(w2_hi_cap, max(w2_lo + 3, t_on + int(span * 0.86)))
+    w2_lo = min(n - 4, max(t_grasp + gap_min, t_grasp + int(span * 0.20)))
+    w2_hi = min(n - 2, max(w2_lo + 3, t_on + int(span * 0.86)))
     w2_hi = max(w2_lo + 1, min(n - 1, w2_hi))
     t_place = w2_lo + int(np.argmin(speed[w2_lo:w2_hi]))
 
@@ -238,6 +223,8 @@ def select_motion_inflection_indices(
         ]
     elif k_eff == 4:
         raw_targets = [0, t_grasp, (t_grasp + t_place) // 2, n - 1]
+    elif k_eff == 3:
+        raw_targets = [0, t_grasp, n - 1]
     else:
         cum_arc = np.cumsum(np.maximum(speed, 0.08))
         goals = np.linspace(cum_arc[0], cum_arc[-1], k_eff)
@@ -255,6 +242,8 @@ def select_motion_inflection_indices(
 def _resolve_grid_shape(count: int, grid_shape: tuple[int, int] | None) -> tuple[int, int]:
     if grid_shape is not None:
         return max(1, int(grid_shape[0])), max(1, int(grid_shape[1]))
+    if count == 3:
+        return (1, 3)
     return (3, 3) if count > 4 else (2, 2)
 
 
@@ -266,7 +255,7 @@ def build_episode_montage_jpeg(
     tile_h: int = 240,
     grid_shape: tuple[int, int] | None = None,
 ) -> bytes:
-    """Compose chronological keyframes into a labeled JPEG grid (2x2 for <=4 frames, 3x3 for >4 frames)."""
+    """Compose chronological keyframes into a labeled JPEG grid (1x3 for 3 frames, 2x2 for <=4, 3x3 for >4)."""
     rows, cols = _resolve_grid_shape(len(frame_jpegs), grid_shape)
     cap = rows * cols
     canvas = Image.new("RGB", (tile_w * cols, tile_h * rows), (15, 23, 42))
@@ -286,8 +275,9 @@ def build_episode_montage_jpeg(
             continue
         draw.rectangle([ox, oy, ox + tile_w - 1, oy + tile_h - 1], outline=(45, 55, 72), width=1)
         f_num = frame_indices[slot] if slot < len(frame_indices) else slot
-        label = f"T{slot + 1} #{f_num}" if cap > 4 else f"#{f_num}"
-        badge_w = 88 if cap > 4 else 60
+        show_slot_tag = cap > 4 or cap == 3
+        label = f"T{slot + 1} #{f_num}" if show_slot_tag else f"#{f_num}"
+        badge_w = 88 if show_slot_tag else 60
         draw.rectangle([ox + 6, oy + 6, ox + 6 + badge_w, oy + 26], fill=(15, 23, 42))
         draw.text((ox + 11, oy + 10), label, fill=(248, 250, 252))
         valid_count += 1

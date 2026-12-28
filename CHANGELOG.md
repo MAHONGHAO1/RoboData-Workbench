@@ -6,10 +6,11 @@
 
 ### 新增
 - 纯 NumPy 4×4 分块视觉质检模块 `robodata/studio/block_qa.py`，在 945 条全帧无参考质检序列上达到序列 ROC-AUC `97.90%`、帧级 ROC-AUC `99.19%`、CPU `782.8 FPS`、盲测四类归因 Macro-F1 `87.59%`，避开全部 `9/9` 末端冻结，零新增第三方依赖。
-- 质量感知 3×3 VLM 关键帧拼图采样 `robodata/studio/keyframe_sampler.py`，已接入 `vlm_engine.py`、`router_vlm.py` 与 MCP `analysis_ops.py`；干净原片 `n=36` 同等九宫格预算下，对齐 BF1@0.5s 较均匀九宫格提升 `+20.37 pp`（Gemma-4-26B：`30.56% → 50.93%`）/ `+36.11 pp`（Gemini-3.1-Flash-Lite：`27.78% → 63.89%`）；CPU 定位 + VLM 语义分工达到 `65.83% mIoU / 78.70% BF1`。
-- 视觉质检与云端 VLM 实验附录（`docs/QC_BENCHMARK.md`、`docs/BENCHMARKS_CLOUD.md`）、6 张中英文对照图与回归单测 `tests/test_v270_block_qa_and_3x3_vlm.py`。
+- 质量感知 3×3 与 1×3 VLM 关键帧拼图采样 `robodata/studio/keyframe_sampler.py`（支持 `k=3` 轻量三帧 `[0, t_grasp, n-1]` 自动生成 `960×240` 横条拼图），已接入 `vlm_engine.py`、`router_vlm.py` 与 MCP `analysis_ops.py`；干净原片 `n=36` 同等九宫格预算下，对齐 BF1@0.5s 较均匀九宫格提升 `+20.37 pp`（Gemma-4-26B：`30.56% → 50.93%`）/ `+36.11 pp`（Gemini-3.1-Flash-Lite：`27.78% → 63.89%`）；1×3 解耦模式在 625 / 1,423 Token 下将双模型随机干扰语义准确率由 `61.1% / 77.8%` 提升至 `86.1% / 86.1%`。
+- 视觉质检与云端 VLM 实验附录（`docs/QC_BENCHMARK.md`、`docs/BENCHMARKS_CLOUD.md` 含 §8.5 四路 QA-Motion 协同与 1×3 消融）、6 张中英文对照图与回归单测 `tests/test_v270_block_qa_and_3x3_vlm.py`。
 
 ### 调整与优化
+- 将 `keyframe_sampler.py` 默认视觉质检融合策略由异常区间特征线性插值升级为“保留原始运动速度曲线 + 仅对落入异常帧的关键帧做局部干净替换”（`qa_swap_only`），消除超球面弦长坍缩引发的假运动谷值；随机干扰下双模型较旧插值版本分别提升 `+8.33 pp` BF1（Gemma，`p=0.0225`）与 `+12.96 pp` BF1（Gemini，`p=0.0149`），同时在 202 段全量验证中保持 `0/51` 末端冻结漏检。
 - 将 `visual_qc.py` 与 `vlm_engine.py` 底层算法拆至独立模块并保留向后兼容重导出，外部接口与默认行为不变。
 - `block_qa.py` 黑帧 p99 检测增加均值短路优化，保持百集基准达标。
 - 重写中英文 README，首页聚焦核心能力与实测结果，统计明细统一下沉至附录。
