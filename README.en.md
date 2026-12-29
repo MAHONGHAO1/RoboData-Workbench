@@ -10,7 +10,7 @@ Inspect, repair, and pre-annotate robot datasets locally before spending GPU hou
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Interactive Showcase](https://img.shields.io/badge/interactive-mahonghao1.github.io%2Frobodata-c43c1c.svg)](https://mahonghao1.github.io/robodata/)
 
-I built RoboData (`v2.6.2`) after seeing ACT, Diffusion Policy, and VLA runs stall on datasets that passed schema checks—only to open the videos and waveforms and find frozen cameras, defocused lenses, sensor spikes, control lag, or long idle tails buried inside.
+I built RoboData (`v2.7.0`) after seeing ACT, Diffusion Policy, and VLA runs stall on datasets that passed schema checks—only to open the videos and waveforms and find frozen cameras, defocused lenses, sensor spikes, control lag, or long idle tails buried inside.
 
 RoboData opens your local recording folders read-only, surfaces bad episodes first, repairs salvageable runs with reversible rules in a small `recipe.json`, and exports clean LeRobot datasets via hardlinks. Nothing is uploaded to the cloud and your raw files stay untouched. To click through the UI without installing anything, open the [interactive showcase](https://mahonghao1.github.io/robodata/).
 
@@ -25,8 +25,6 @@ uv tool install "robodata-workbench[all]"   # or pipx install "robodata-workbenc
 robodata open demo                          # offline 2.16 MB real SO-101 dual-cam sample
 robodata open /path/to/data                 # open any local folder read-only
 ```
-
-> Note: The UI polish ([DESIGN.md](DESIGN.md)), pure-NumPy Block-QA, and `1×3` VLM sampling shown below are live on `main` and will ship in the next PyPI release.
 
 <details>
 <summary>pip install, desktop shortcut, multi-day merge, and MCP setup</summary>
@@ -111,7 +109,7 @@ Switch to Pro Mode to rank the worst episodes at the top of the left rail, scrub
 Foxglove and Rerun are great for log playback, and the LeRobot CLI handles training and basic schema validation. RoboData sits in between—handling pre-training triage, repair, and merging:
 
 - **Opens 6 formats in pure Python**
-  Reads LeRobot v2/v3, HuggingFace repos, HDF5, RLDS, ROS 2 `.mcap`, and ROS 1 `.bag` without installing TensorFlow or ROS 1 into your PyTorch/CUDA environment. Unindexed crashed `.bag` files recover sequentially, and a 5,000-episode dual-cam 14-DoF dataset loads in under two seconds (`1.94 s`).
+  Reads LeRobot v2/v3, HuggingFace repos, HDF5, RLDS, ROS 2 `.mcap` (including 2-level nested `batch/ep/recording/*.mcap` directories), and ROS 1 `.bag` without installing TensorFlow or ROS 1 into your PyTorch/CUDA environment. Unindexed crashed `.bag` files recover sequentially, and a 5,000-episode dual-cam 14-DoF dataset loads in under two seconds (`1.94 s`).
 
 - **Repairs salvageable runs instead of dropping whole episodes**
   Real teleop demos are too expensive to discard over a single sensor spike or a 2-frame camera tail shortfall. All edits live in `recipe.json` while source folders stay read-only. Repair operators respect channel geometry: quaternions use hemisphere-aligned SLERP, Euler angles unwrap along the shortest arc, and binary grippers stay discrete. Smoothing starts with SG(5,2) and escalates to a zero-Nyquist binomial filter only if tremor remains.

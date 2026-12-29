@@ -1,6 +1,9 @@
 import '@testing-library/jest-dom/vitest';
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
 import { afterEach } from 'vitest';
+
+// React.lazy chunks (ProWorkbenchShell / SettingsModal) can take >1s under parallel V8 coverage runs.
+configure({ asyncUtilTimeout: 4000 });
 
 afterEach(() => {
   cleanup();

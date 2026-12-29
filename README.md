@@ -10,7 +10,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![互动展示页](https://img.shields.io/badge/interactive-mahonghao1.github.io%2Frobodata-c43c1c.svg)](https://mahonghao1.github.io/robodata/)
 
-当前版本 **`v2.6.2`**。做 ACT、Diffusion Policy 或 VLA 模仿学习时，经常碰到文件格式完全合法、训练却不收敛的情况——翻开视频和波形一看，里面混了黑屏冻帧、镜头失焦、传感器飞点、控制滞后，或者录包头尾大段发呆。
+当前版本 **`v2.7.0`**。做 ACT、Diffusion Policy 或 VLA 模仿学习时，经常碰到文件格式完全合法、训练却不收敛的情况——翻开视频和波形一看，里面混了黑屏冻帧、镜头失焦、传感器飞点、控制滞后，或者录包头尾大段发呆。
 
 RoboData 是一个本地开源工作台。进训练前先扫一遍数据，能按物理规则修好的直接修复，救不回来的挑出来，再用硬链接导出干净训练集。源目录全程只读，所有修改记在几 KB 的 `recipe.json` 里随时可撤回；不上传云端，也不用折腾现有训练环境。想先点着试试界面，可以直接打开 [互动展示页](https://mahonghao1.github.io/robodata/)。
 
@@ -25,8 +25,6 @@ uv tool install "robodata-workbench[all]"   # 或 pipx install "robodata-workben
 robodata open demo                          # 离线打开内置 2.16 MB 真实 SO-101 双摄样本
 robodata open /path/to/data                 # 只读打开本地数据目录
 ```
-
-> 注：下方展示的界面精修（[DESIGN.md](DESIGN.md)）、纯 NumPy Block-QA 与 `1×3` VLM 采样目前已在 `main` 分支，将随下一版同步发布到 PyPI；想提前体验可以直接从仓库安装。
 
 <details>
 <summary>展开：pip 安装、源码体验 main、桌面快捷方式、多天合并与 MCP 配置</summary>
@@ -117,7 +115,7 @@ pip install --upgrade --force-reinstall --no-cache-dir "robodata-workbench[all]"
 Foxglove 和 Rerun 擅长录包回放，LeRobot CLI 负责训练和基础格式校验；RoboData 补的是进训练前那一段：
 
 - **直接读 6 种格式，不碰训练环境**
-  支持 LeRobot v2/v3、HuggingFace 仓库、HDF5、RLDS、ROS 2 `.mcap` 和 ROS 1 `.bag`。读 RLDS 不用装 TensorFlow，读 `.bag` 不用装 ROS 1，录到一半断电没写完索引的残包也能顺序恢复；5,000 条双摄 14-DoF 大集在两秒内就能打开（`1.94 s`）。
+  支持 LeRobot v2/v3、HuggingFace 仓库、HDF5、RLDS、ROS 2 `.mcap`（含 `batch/ep/recording/*.mcap` 二级嵌套目录）和 ROS 1 `.bag`。读 RLDS 不用装 TensorFlow，读 `.bag` 不用装 ROS 1，录到一半断电没写完索引的残包也能顺序恢复；5,000 条双摄 14-DoF 大集在两秒内就能打开（`1.94 s`）。
 
 - **能修的不整条删，改坏了随时撤回**
   真机遥操一条演示挺贵的，因为单帧传感器飞点或尾帧少两帧就整条删掉太可惜。所有改动都落在 `recipe.json` 里，不碰原盘；修飞点和平滑会区分通道类型——四元数走半球对齐 SLERP，欧拉角走最短弧，二值夹爪保留开关语义，高频抖动先用 SG(5,2) 处理，仍超标再切零奈奎斯特二项式滤波。
