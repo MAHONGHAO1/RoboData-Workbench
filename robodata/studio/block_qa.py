@@ -56,65 +56,98 @@ class BlockQAConfig:
 DEFAULT_BLOCK_QA_CONFIG = BlockQAConfig()
 
 
-def _compute_shannon_entropy(gray: np.ndarray) -> float:
-    q = np.clip(gray, 0.0, 255.0).astype(np.uint8).ravel() >> 3
-    hist = np.bincount(q, minlength=32)
-    p = hist[hist > 0].astype(np.float64) / float(q.size)
-    return float(-np.sum(p * np.log2(p)))
+def _compute_shannon_entropy_batch(q_batch: np.ndarray) -> np.ndarray:
+    n = q_batch.shape[0]
+    inv_size = 1.0 / float(q_batch[0].size)
+    out = np.zeros(n, dtype=np.float64)
+    for t in range(n):
+        hist = np.bincount(q_batch[t].ravel(), minlength=32)
+        p = hist[hist > 0].astype(np.float64) * inv_size
+        out[t] = float(-np.sum(p * np.log2(p)))
+    return out
 
 
-def _laplacian_and_sobel_ksize3(gray: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Pure-NumPy 3x3 Laplacian and Sobel gradients with reflect border padding."""
-    g = gray.astype(np.float32, copy=False)
-    p = np.pad(g, 1, mode="reflect")
-    lap = 2.0 * (p[:-2, :-2] + p[:-2, 2:] + p[2:, :-2] + p[2:, 2:]) - 8.0 * p[1:-1, 1:-1]
-    gx = (p[:-2, 2:] + 2.0 * p[1:-1, 2:] + p[2:, 2:]) - (p[:-2, :-2] + 2.0 * p[1:-1, :-2] + p[2:, :-2])
-    gy = (p[2:, :-2] + 2.0 * p[2:, 1:-1] + p[2:, 2:]) - (p[:-2, :-2] + 2.0 * p[:-2, 1:-1] + p[:-2, 2:])
-    return lap, gx, gy
+def _compute_grad_map_and_sharpness(
+    stack: np.ndarray,
+    sobel_weight: float,
+) -> tuple[np.ndarray, np.ndarray]:
+    """In-place 3x3 reflect-padded Laplacian + Sobel energy to minimize heap churn across threads."""
+    p = np.pad(stack, ((0, 0), (1, 1), (1, 1)), mode="reflect")
+    buf = np.empty_like(stack)
+    tmp = np.empty_like(stack)
+
+    # Laplacian: 2*(NW+NE+SW+SE) - 8*C
+    np.add(p[:, :-2, :-2], p[:, :-2, 2:], out=buf)
+    buf += p[:, 2:, :-2]
+    buf += p[:, 2:, 2:]
+    buf *= np.float32(2.0)
+    np.multiply(p[:, 1:-1, 1:-1], np.float32(8.0), out=tmp)
+    buf -= tmp
+    lap_mean = buf.mean(axis=(1, 2), dtype=np.float64)
+    grad_map = np.multiply(buf, buf, out=tmp)  # grad_map aliases tmp = lap^2
+    lap_sq_mean = grad_map.mean(axis=(1, 2), dtype=np.float64)
+    sh_global = np.maximum(0.0, lap_sq_mean - lap_mean * lap_mean)
+
+    # Sobel gx: (NE + 2*E + SE) - (NW + 2*W + SW)
+    np.multiply(p[:, 1:-1, 2:], np.float32(2.0), out=buf)
+    buf += p[:, :-2, 2:]
+    buf += p[:, 2:, 2:]
+    buf -= p[:, :-2, :-2]
+    buf -= p[:, 2:, :-2]
+    buf -= p[:, 1:-1, :-2]
+    buf -= p[:, 1:-1, :-2]
+    buf *= buf
+    buf *= np.float32(sobel_weight)
+    grad_map += buf
+
+    # Sobel gy: (SW + 2*S + SE) - (NW + 2*N + NE)
+    np.multiply(p[:, 2:, 1:-1], np.float32(2.0), out=buf)
+    buf += p[:, 2:, :-2]
+    buf += p[:, 2:, 2:]
+    buf -= p[:, :-2, :-2]
+    buf -= p[:, :-2, 2:]
+    buf -= p[:, :-2, 1:-1]
+    buf -= p[:, :-2, 1:-1]
+    buf *= buf
+    buf *= np.float32(sobel_weight)
+    grad_map += buf
+    return grad_map, sh_global
 
 
 def _compute_block_qa_features(grays: list[np.ndarray], cfg: BlockQAConfig) -> dict[str, np.ndarray]:
-    n = len(grays)
-    h, w = grays[0].shape
+    stack = np.asarray(grays, dtype=np.float32)
+    n, h, w = stack.shape
     th, tw = max(1, h // cfg.grid_rows), max(1, w // cfg.grid_cols)
     n_tiles = cfg.grid_rows * cfg.grid_cols
     ch, cw = cfg.grid_rows * th, cfg.grid_cols * tw
 
-    mu_global = np.zeros(n, dtype=np.float64)
-    sd_global = np.zeros(n, dtype=np.float64)
-    p99_global = np.zeros(n, dtype=np.float64)
-    ent_global = np.zeros(n, dtype=np.float64)
-    sh_global = np.zeros(n, dtype=np.float64)
-    hi_ratio = np.zeros(n, dtype=np.float64)
-    lo_ratio = np.zeros(n, dtype=np.float64)
-    tile_mu = np.zeros((n, n_tiles), dtype=np.float64)
-    tile_sd = np.zeros((n, n_tiles), dtype=np.float64)
-    tile_en = np.zeros((n, n_tiles), dtype=np.float64)
+    stack_sq = stack * stack
+    mu_global = stack.mean(axis=(1, 2), dtype=np.float64)
+    sd_global = np.sqrt(np.maximum(0.0, stack_sq.mean(axis=(1, 2), dtype=np.float64) - mu_global * mu_global))
+    p99_global = mu_global.copy()
+    for t in np.flatnonzero(mu_global < 12.0):
+        p99_global[int(t)] = float(np.percentile(stack[int(t)], 99))
+
+    q_batch = np.clip(stack, 0.0, 255.0).astype(np.uint8) >> 3
+    ent_global = _compute_shannon_entropy_batch(q_batch)
+    hi_ratio = np.mean(stack >= 245.0, axis=(1, 2), dtype=np.float64)
+    lo_ratio = np.mean(stack <= 10.0, axis=(1, 2), dtype=np.float64)
+
+    grad_map, sh_global = _compute_grad_map_and_sharpness(stack, cfg.grad_sobel_weight)
+
+    tiles_g = stack[:, :ch, :cw].reshape(n, cfg.grid_rows, th, cfg.grid_cols, tw)
+    tiles_g2 = stack_sq[:, :ch, :cw].reshape(n, cfg.grid_rows, th, cfg.grid_cols, tw)
+    tiles_e = grad_map[:, :ch, :cw].reshape(n, cfg.grid_rows, th, cfg.grid_cols, tw)
+    tile_mu = tiles_g.mean(axis=(2, 4), dtype=np.float64).reshape(n, n_tiles)
+    tile_sq_mu = tiles_g2.mean(axis=(2, 4), dtype=np.float64).reshape(n, n_tiles)
+    tile_sd = np.sqrt(np.maximum(0.0, tile_sq_mu - tile_mu * tile_mu))
+    tile_en = tiles_e.mean(axis=(2, 4), dtype=np.float64).reshape(n, n_tiles)
+
     diff_l1 = np.zeros(n, dtype=np.float64)
-
-    for t, raw_g in enumerate(grays):
-        g = raw_g.astype(np.float32, copy=False)
-        mu_t = float(np.mean(g))
-        mu_global[t] = mu_t
-        sd_global[t] = float(np.std(g))
-        # Since max/p99 >= mean mathematically, exact p99 is only needed when mean < 12.
-        p99_global[t] = float(np.percentile(g, 99)) if mu_t < 12.0 else mu_t
-        ent_global[t] = _compute_shannon_entropy(g)
-        hi_ratio[t] = float(np.mean(g >= 245.0))
-        lo_ratio[t] = float(np.mean(g <= 10.0))
-
-        lap, gx, gy = _laplacian_and_sobel_ksize3(g)
-        grad_map = lap * lap + cfg.grad_sobel_weight * (gx * gx + gy * gy)
-        sh_global[t] = float(np.var(lap))
-
-        tiles_g = g[:ch, :cw].reshape(cfg.grid_rows, th, cfg.grid_cols, tw).transpose(0, 2, 1, 3).reshape(n_tiles, th, tw)
-        tiles_e = grad_map[:ch, :cw].reshape(cfg.grid_rows, th, cfg.grid_cols, tw).transpose(0, 2, 1, 3).reshape(n_tiles, th, tw)
-        tile_mu[t] = tiles_g.mean(axis=(1, 2))
-        tile_sd[t] = tiles_g.std(axis=(1, 2))
-        tile_en[t] = tiles_e.mean(axis=(1, 2))
-
-        if t > 0:
-            diff_l1[t] = float(np.mean(np.abs(g - grays[t - 1].astype(np.float32, copy=False))))
+    if n > 1:
+        diff_buf = np.subtract(stack[1:], stack[:-1], out=stack_sq[:-1])
+        np.abs(diff_buf, out=diff_buf)
+        diff_l1[1:] = diff_buf.mean(axis=(1, 2), dtype=np.float64)
 
     return {
         "mu_global": mu_global,
@@ -216,14 +249,25 @@ def _score_block_qa_frames(
     a_occ = np.zeros(n, dtype=np.float64)
     a_blur = np.zeros(n, dtype=np.float64)
 
+    tile_delta_all = tile_mu - med_tile_mu
+    shift_pcts = np.percentile(tile_delta_all, [cfg.shift_low_pct, cfg.shift_high_pct], axis=1)
+    s_pos_all = np.maximum(0.0, shift_pcts[0])
+    s_neg_all = np.minimum(0.0, shift_pcts[1])
+    active_en_all = tile_en[:, active_tiles]
+    active_rets_all = active_en_all / np.maximum(med_tile_en[active_tiles], 12.0)
+    q75_active_all = np.percentile(active_rets_all, 75, axis=1)
+    focus_ret_all = np.sum(active_en_all, axis=1) / ref_med_active
+    mad_denom = np.maximum(mad_tile_mu, cfg.occ_mad_floor)
+    sd_denom = np.maximum(med_tile_sd, 4.5)
+    en_denom = np.maximum(med_tile_en, 12.0)
+
     for t in range(n):
         if a_freeze[t] >= 1.0:
             continue
-        tile_delta = tile_mu[t] - med_tile_mu
-        s_pos = max(0.0, float(np.percentile(tile_delta, cfg.shift_low_pct)))
-        s_neg = min(0.0, float(np.percentile(tile_delta, cfg.shift_high_pct)))
+        s_pos = float(s_pos_all[t])
+        s_neg = float(s_neg_all[t])
         s_global = s_pos + s_neg
-        local_residual = tile_delta - s_global
+        local_residual = tile_delta_all[t] - s_global
 
         d_hi = max(0.0, hi_ratio[t] - med_hi)
         d_lo = max(0.0, lo_ratio[t] - med_lo)
@@ -246,9 +290,8 @@ def _score_block_qa_frames(
             )
         a_exp[t] = float(max(over_sc, under_sc))
 
-        active_rets = tile_en[t, active_tiles] / np.maximum(med_tile_en[active_tiles], 12.0)
-        focus_ret = float(np.sum(tile_en[t, active_tiles])) / ref_med_active
-        q75_active_ret = float(np.percentile(active_rets, 75))
+        focus_ret = float(focus_ret_all[t])
+        q75_active_ret = float(q75_active_all[t])
         if (
             ref_med_active >= cfg.blur_ref_energy_min
             and abs(s_global) < cfg.blur_max_global_shift
@@ -259,11 +302,8 @@ def _score_block_qa_frames(
                 (cfg.blur_retention_start - focus_ret) / (cfg.blur_retention_start - cfg.blur_retention_full),
             )
 
-        z_local = np.abs(local_residual) / np.maximum(mad_tile_mu, cfg.occ_mad_floor)
-        struct_ret = np.minimum(
-            tile_sd[t] / np.maximum(med_tile_sd, 4.5),
-            tile_en[t] / np.maximum(med_tile_en, 12.0),
-        )
+        z_local = np.abs(local_residual) / mad_denom
+        struct_ret = np.minimum(tile_sd[t] / sd_denom, tile_en[t] / en_denom)
         defocus_gate = np.clip((cfg.occ_energy_cap - tile_en[t]) / cfg.occ_energy_scale, 0.0, 1.0)
         tile_occ_ev = (
             np.maximum(0.0, (z_local - cfg.occ_z_start) / cfg.occ_z_scale)
