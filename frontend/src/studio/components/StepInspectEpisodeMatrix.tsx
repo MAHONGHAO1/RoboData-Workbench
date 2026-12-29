@@ -10,6 +10,7 @@ import {
   type DatasetOverviewStats,
 } from '../quality';
 import type { StudioEpisodeSummary, StudioSessionSnapshot } from '../types';
+import { useAnimatedNumber } from '../useAnimatedNumber';
 import type { ReviewPresetFilter } from './StepInspectOverview';
 
 const MATRIX_VIRTUAL_THRESHOLD = 180;
@@ -30,6 +31,9 @@ export function StepInspectEpisodeMatrix({
 }: StepInspectEpisodeMatrixProps) {
   const { lang, t } = useI18n();
   const s = session.summary;
+  const animatedHealthy = useAnimatedNumber(stats.healthyCount, 360);
+  const animatedTrimmable = useAnimatedNumber(stats.trimCandidateCount, 360);
+  const animatedBad = useAnimatedNumber(stats.badCandidateCount, 360);
   const decisions = session.recipe.decisions || {};
   const trims = session.recipe.trims || {};
   const scrollParentRef = useRef<HTMLDivElement>(null);
@@ -101,7 +105,7 @@ export function StepInspectEpisodeMatrix({
           `#${ep.episode_index} · ${ep.score}/100 · ${isDropped ? 'Dropped' : isTrimmed ? 'Trimmed' : primaryLabel} (click to inspect)`,
         )}
         className={cn(
-          'flex h-8 items-center justify-center gap-1.5 rounded-lg border font-mono text-xs font-medium transition-all cursor-pointer',
+          'flex h-8 items-center justify-center gap-1.5 rounded-md border font-mono text-xs font-medium transition-[color,background-color,border-color,transform,opacity] duration-150 ease-out active:scale-[0.97] cursor-pointer',
           cellClass,
         )}
       >
@@ -120,14 +124,14 @@ export function StepInspectEpisodeMatrix({
           type="button"
           onClick={() => onOpenVideoReview('good')}
           title={t('点击抽查健康数据', 'Inspect healthy episodes')}
-          className="flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5 sm:p-4 text-left transition-colors hover:border-sky-300 dark:hover:border-sky-500/40 cursor-pointer"
+          className="flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5 sm:p-4 text-left transition-[border-color,background-color,transform] duration-150 ease-out hover:border-sky-300 hover:bg-[var(--bg-elevated)] active:scale-[0.99] dark:hover:border-sky-500/40 cursor-pointer"
         >
           <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--fg-secondary)]">
             <span className="h-2 w-2 rounded-full bg-emerald-600 dark:bg-emerald-400" />
             <span>{t('健康', 'Healthy')}</span>
           </div>
-          <div className="mt-2 font-mono text-2xl sm:text-3xl font-bold text-[var(--fg-primary)]">
-            {stats.healthyCount}
+          <div className="mt-2 font-mono tabular-nums text-2xl sm:text-3xl font-bold text-[var(--fg-primary)]">
+            {animatedHealthy}
           </div>
         </button>
 
@@ -139,15 +143,15 @@ export function StepInspectEpisodeMatrix({
               ? t(`首尾发呆可省约 ${stats.trimSavingsSeconds.toFixed(1)} 秒，点击抽查`, `Trimming idle ends saves ~${stats.trimSavingsSeconds.toFixed(1)}s`)
               : t('点击查看可裁剪轨迹', 'Inspect trimmable episodes')
           }
-          className="flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5 sm:p-4 text-left transition-colors hover:border-sky-300 dark:hover:border-sky-500/40 cursor-pointer"
+          className="flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5 sm:p-4 text-left transition-[border-color,background-color,transform] duration-150 ease-out hover:border-sky-300 hover:bg-[var(--bg-elevated)] active:scale-[0.99] dark:hover:border-sky-500/40 cursor-pointer"
         >
           <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--fg-secondary)]">
             <span className="h-2 w-2 rounded-full bg-amber-600 dark:bg-amber-400" />
             <span>{t('可裁剪', 'Trimmable')}</span>
           </div>
           <div className="mt-2 flex items-baseline gap-1.5">
-            <span className="font-mono text-2xl sm:text-3xl font-bold text-[var(--fg-primary)]">
-              {stats.trimCandidateCount}
+            <span className="font-mono tabular-nums text-2xl sm:text-3xl font-bold text-[var(--fg-primary)]">
+              {animatedTrimmable}
             </span>
             {s.trimmed_episodes > 0 && (
               <span className="text-[11px] font-medium text-[var(--ok)]">{t(`已剪 ${s.trimmed_episodes}`, `${s.trimmed_episodes} trimmed`)}</span>
@@ -159,15 +163,15 @@ export function StepInspectEpisodeMatrix({
           type="button"
           onClick={() => onOpenVideoReview('bad')}
           title={t('含黑屏、飞点、不动或低分，点击抽查', 'Blackout, spikes, frozen, or low score')}
-          className="flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5 sm:p-4 text-left transition-colors hover:border-sky-300 dark:hover:border-sky-500/40 cursor-pointer"
+          className="flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3.5 sm:p-4 text-left transition-[border-color,background-color,transform] duration-150 ease-out hover:border-sky-300 hover:bg-[var(--bg-elevated)] active:scale-[0.99] dark:hover:border-sky-500/40 cursor-pointer"
         >
           <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--fg-secondary)]">
             <span className="h-2 w-2 rounded-full bg-rose-700 dark:bg-rose-400" />
             <span>{t('异常', 'Errors')}</span>
           </div>
           <div className="mt-2 flex items-baseline gap-1.5">
-            <span className="font-mono text-2xl sm:text-3xl font-bold text-[var(--fg-primary)]">
-              {stats.badCandidateCount}
+            <span className="font-mono tabular-nums text-2xl sm:text-3xl font-bold text-[var(--fg-primary)]">
+              {animatedBad}
             </span>
             {s.dropped_count > 0 && (
               <span className="text-[11px] font-medium text-[var(--fg-muted)]">{t(`已删 ${s.dropped_count}`, `${s.dropped_count} dropped`)}</span>

@@ -13,11 +13,11 @@ export const DialogContent = React.forwardRef<
   const { t } = useI18n();
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs" />
+      <DialogPrimitive.Overlay className="rd-overlay-anim fixed inset-0 z-50 bg-black/65 backdrop-blur-xs" />
       <DialogPrimitive.Content
         ref={ref}
         className={cn(
-          'fixed left-1/2 top-1/2 z-50 w-full max-w-xl -translate-x-1/2 -translate-y-1/2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel)] p-5 text-[var(--fg-primary)] shadow-2xl focus:outline-none',
+          'rd-dialog-anim fixed left-1/2 top-1/2 z-50 w-full max-w-xl -translate-x-1/2 -translate-y-1/2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel)] p-5 text-[var(--fg-primary)] shadow-2xl focus:outline-none',
           className,
         )}
         {...props}
@@ -25,7 +25,7 @@ export const DialogContent = React.forwardRef<
         {children}
         <DialogPrimitive.Close
           aria-label={t('关闭弹窗', 'Close dialog')}
-          className="absolute right-3.5 top-3.5 rounded-md p-1 text-[var(--fg-muted)] hover:bg-[var(--bg-muted)] hover:text-[var(--fg-primary)] cursor-pointer"
+          className="absolute right-3.5 top-3.5 rounded-md p-1 text-[var(--fg-muted)] transition-colors duration-150 hover:bg-[var(--bg-muted)] hover:text-[var(--fg-primary)] active:scale-95 cursor-pointer"
         >
           <X className="h-4 w-4" />
         </DialogPrimitive.Close>

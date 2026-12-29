@@ -342,7 +342,7 @@ export function StepInspectOverview({
 
                 <div className="flex flex-wrap items-center gap-2">
                   <Button
-                    variant="default"
+                    variant={nothingLeftToAutoFix ? 'secondary' : 'default'}
                     size="md"
                     disabled={busy || nothingLeftToAutoFix}
                     onClick={() => void handleRunAutoClean()}
@@ -373,7 +373,7 @@ export function StepInspectOverview({
                   role="alertdialog"
                   data-testid="confirm-reset-all-bar"
                   aria-label={t('确认还原全部标记', 'Confirm reset all edits')}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-400/70 bg-[var(--warn-soft)] px-3.5 py-2.5 text-xs text-[var(--fg-primary)]"
+                  className="rd-panel-in flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-400/70 bg-[var(--warn-soft)] px-3.5 py-2.5 text-xs text-[var(--fg-primary)]"
                 >
                   <div className="font-medium">
                     {t(
@@ -407,7 +407,7 @@ export function StepInspectOverview({
                 <div
                   role="alertdialog"
                   aria-label={t('高比例剔除二次确认', 'Confirm mass episode drop')}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-900 dark:border-rose-500/40 dark:bg-rose-500/15 dark:text-rose-100"
+                  className="rd-panel-in flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-900 dark:border-rose-500/40 dark:bg-rose-500/15 dark:text-rose-100"
                 >
                   <div className="space-y-0.5">
                     <div className="font-semibold">
@@ -447,7 +447,7 @@ export function StepInspectOverview({
                   <span>{t('看视频人工抽查', 'Inspect Video')}</span>
                 </Button>
 
-                <Button variant="default" size="md" onClick={onNextStep}>
+                <Button variant={nothingLeftToAutoFix ? 'default' : 'outline'} size="md" onClick={onNextStep}>
                   <span>{t('下一步：标注与切段', 'Next: Relabel & Split')}</span>
                   <ArrowRight className="h-4 w-4" />
                 </Button>

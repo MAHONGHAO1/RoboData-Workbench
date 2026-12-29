@@ -106,7 +106,7 @@ export function ToolboxDropdown({
         <div
           role="menu"
           data-testid="toolbox-menu"
-          className="absolute right-0 top-full z-50 mt-1.5 w-72 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel)] p-1.5 shadow-xl"
+          className="rd-popover-in absolute right-0 top-full z-50 mt-1.5 w-72 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel)] p-1.5 shadow-xl"
         >
           <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--fg-muted)]">
             {t('进阶工具', 'Advanced Tools')}
@@ -123,7 +123,7 @@ export function ToolboxDropdown({
                   setOpen(false);
                   item.onClick();
                 }}
-                className="flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-[var(--bg-muted)] cursor-pointer"
+                className="flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors duration-150 hover:bg-[var(--bg-muted)] active:scale-[0.99] cursor-pointer"
               >
                 <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
                   <Icon className={cn('h-3.5 w-3.5', iconColor)} />

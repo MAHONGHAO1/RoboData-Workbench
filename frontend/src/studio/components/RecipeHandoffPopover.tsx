@@ -139,7 +139,7 @@ export function RecipeHandoffButton({
       {open && (
         <div
           role="menu"
-          className="absolute right-0 top-full z-50 mt-1.5 w-72 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel)] p-2.5 shadow-xl space-y-1.5 text-xs"
+          className="rd-popover-in absolute right-0 top-full z-50 mt-1.5 w-72 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel)] p-2.5 shadow-xl space-y-1.5 text-xs"
         >
           <div className="px-2 py-1 font-semibold text-[var(--fg-primary)]">
             {t('团队接力与进度备份', 'Team Handoff & Progress Backup')}

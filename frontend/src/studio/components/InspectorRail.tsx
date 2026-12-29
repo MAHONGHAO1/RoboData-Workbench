@@ -87,13 +87,18 @@ export function InspectorRail({
         <div className="space-y-2">
           <Button
             type="button"
-            variant={show3D ? 'default' : 'outline'}
+            variant="secondary"
             size="sm"
             onClick={() => setShow3D((v) => !v)}
-            className="w-full justify-center gap-1.5 text-xs"
+            className="w-full justify-between px-2.5 text-xs"
           >
-            <Box className="h-3.5 w-3.5" />
-            <span>{show3D ? t('收起 3D 空间轨迹 / 深度伪彩', 'Hide 3D Trajectory / Depth Map') : t('展开 3D 空间轨迹 / 深度伪彩', 'Show 3D Trajectory / Depth Map')}</span>
+            <span className="inline-flex items-center gap-1.5 min-w-0">
+              <Box className={cn('h-3.5 w-3.5 shrink-0', show3D ? 'text-sky-500 dark:text-sky-400' : 'text-[var(--fg-muted)]')} />
+              <span className="truncate">{t('3D 空间轨迹 / 深度伪彩', '3D Trajectory / Depth Map')}</span>
+            </span>
+            <span className="shrink-0 font-mono text-[10px] text-[var(--fg-muted)]">
+              {show3D ? t('收起', 'Hide') : t('展开', 'Show')}
+            </span>
           </Button>
           {show3D && (
             <Suspense fallback={null}>
@@ -128,25 +133,25 @@ export function InspectorRail({
 
         {/* 4 Teleoperation Soft Metric Tiles */}
         <div className="mt-3 grid grid-cols-2 gap-1.5 text-[11px]">
-          <div className="rounded bg-[var(--bg-panel)] p-2 border border-[var(--border-subtle)]">
+          <div className="rounded-md bg-[var(--bg-panel)]/85 p-2">
             <div className="text-[10px] text-[var(--fg-muted)]">{t('首尾静止死区', 'Head/Tail Idle')}</div>
             <div className={cn('mt-0.5 font-mono font-semibold', m?.head_tail_idle_flagged ? 'text-[var(--warn)]' : 'text-[var(--fg-primary)]')}>
               {(idleRatio * 100).toFixed(1)}% ({idleHead}/{idleTail}f)
             </div>
           </div>
-          <div className="rounded bg-[var(--bg-panel)] p-2 border border-[var(--border-subtle)]">
+          <div className="rounded-md bg-[var(--bg-panel)]/85 p-2">
             <div className="text-[10px] text-[var(--fg-muted)]">{t('动作抖动 Jerk', 'Action Jerk')}</div>
             <div className={cn('mt-0.5 font-mono font-semibold', m?.high_action_jerk_flagged ? 'text-[var(--warn)]' : 'text-[var(--fg-primary)]')}>
               {jerkIndex.toFixed(2)} ({(jerkRev * 100).toFixed(0)}%)
             </div>
           </div>
-          <div className="rounded bg-[var(--bg-panel)] p-2 border border-[var(--border-subtle)]">
+          <div className="rounded-md bg-[var(--bg-panel)]/85 p-2">
             <div className="text-[10px] text-[var(--fg-muted)]">{t('夹爪抽搐次数', 'Gripper Chatter')}</div>
             <div className={cn('mt-0.5 font-mono font-semibold', m?.gripper_chatter_flagged ? 'text-[var(--warn)]' : 'text-[var(--fg-primary)]')}>
               {t(`${gripperRev} 次`, `${gripperRev}x`)}
             </div>
           </div>
-          <div className="rounded bg-[var(--bg-panel)] p-2 border border-[var(--border-subtle)]">
+          <div className="rounded-md bg-[var(--bg-panel)]/85 p-2">
             <div className="text-[10px] text-[var(--fg-muted)]">{t('相机黑屏/冻帧', 'Blackout / Freeze')}</div>
             <div className={cn(
               'mt-0.5 font-mono font-semibold',
@@ -163,13 +168,13 @@ export function InspectorRail({
                     : t('正常', 'Normal')}
             </div>
           </div>
-          <div className="rounded bg-[var(--bg-panel)] p-2 border border-[var(--border-subtle)]">
+          <div className="rounded-md bg-[var(--bg-panel)]/85 p-2">
             <div className="text-[10px] text-[var(--fg-muted)]">{t('控制滞后 / SPARC', 'Lag / SPARC')}</div>
             <div className={cn('mt-0.5 font-mono font-semibold', m?.lag_flagged ? 'text-[var(--warn)]' : m?.lag_is_hardware_characteristic ? 'text-sky-600 dark:text-sky-400' : 'text-[var(--fg-primary)]')}>
               {lagFrames > 0 ? `${lagFrames}f` : '0f'} · {sparcScore != null ? sparcScore.toFixed(2) : '—'}
             </div>
           </div>
-          <div className="rounded bg-[var(--bg-panel)] p-2 border border-[var(--border-subtle)]">
+          <div className="rounded-md bg-[var(--bg-panel)]/85 p-2">
             <div className="text-[10px] text-[var(--fg-muted)]">{t('视觉锐度中位数', 'Sharpness Med')}</div>
             <div className={cn(
               'mt-0.5 font-mono font-semibold',

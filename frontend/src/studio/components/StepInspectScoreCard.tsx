@@ -5,6 +5,7 @@ import { cn } from '../../lib/utils';
 import { useI18n } from '../i18n';
 import { formatDurationCN, getPlainRuleLabel, type DatasetOverviewStats, type DimensionScoreItem } from '../quality';
 import type { StudioSessionSnapshot } from '../types';
+import { useAnimatedNumber } from '../useAnimatedNumber';
 
 interface StepInspectScoreCardProps {
   formatVersion: string;
@@ -21,6 +22,9 @@ export function StepInspectScoreCard({
 }: StepInspectScoreCardProps) {
   const { lang, t } = useI18n();
   const scoreDisplay = s.avg_score_after;
+  const targetScore = Math.round(scoreDisplay);
+  const animatedScore = useAnimatedNumber(targetScore, 420);
+
   const scoreImproved = s.score_delta > 0.4;
   const ringStroke =
     scoreDisplay >= 85
@@ -64,20 +68,23 @@ export function StepInspectScoreCard({
               strokeLinecap="round"
               strokeDasharray={ringCircumference}
               strokeDashoffset={ringDashOffset}
-              className={cn('transition-all duration-500 ease-out', ringStroke)}
+              className={cn('transition-[stroke-dashoffset,stroke] duration-500 ease-out', ringStroke)}
             />
           </svg>
           <div className="absolute inset-0 flex flex-col items-center justify-center">
-            <span className="font-mono text-4xl font-extrabold tracking-tight leading-none text-[var(--fg-primary)]">
-              {Math.round(scoreDisplay)}
+            <span className="font-mono tabular-nums text-4xl font-extrabold tracking-tight leading-none text-[var(--fg-primary)]">
+              {animatedScore}
             </span>
             <span className="mt-1 text-[11px] font-medium text-[var(--fg-muted)]">{t('综合评分', 'Overall')}</span>
           </div>
         </div>
 
         {scoreImproved && (
-          <div className="mt-2 inline-flex items-center gap-1 rounded-md bg-[var(--ok-soft)] px-2 py-0.5 font-mono text-xs font-semibold text-[var(--ok)]">
-            <span>{Math.round(s.avg_score_before)} → {Math.round(scoreDisplay)}</span>
+          <div
+            key={Math.round(s.score_delta)}
+            className="rd-score-pop mt-2 inline-flex items-center gap-1 rounded-md bg-[var(--ok-soft)] px-2 py-0.5 font-mono tabular-nums text-xs font-semibold text-[var(--ok)]"
+          >
+            <span>{Math.round(s.avg_score_before)} → {targetScore}</span>
             <span>(+{Math.round(s.score_delta)})</span>
           </div>
         )}
@@ -105,7 +112,7 @@ export function StepInspectScoreCard({
               </div>
               <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-muted)]">
                 <div
-                  className={cn('h-full rounded-full transition-all duration-500', barColor)}
+                  className={cn('h-full rounded-full transition-[width,background-color] duration-500 ease-out', barColor)}
                   style={{ width: `${dim.after}%` }}
                 />
               </div>

@@ -68,11 +68,11 @@ export function StepInspectBottomPanels({
                 <div className="flex h-20 w-full items-end justify-center gap-1">
                   <div
                     style={{ height: `${hBefore}%` }}
-                    className="w-3 rounded-t-sm bg-slate-200 dark:bg-slate-700 transition-all duration-300"
+                    className="w-3 rounded-t-sm bg-slate-200 dark:bg-slate-700 transition-[height,background-color] duration-500 ease-out"
                   />
                   <div
                     style={{ height: `${hAfter}%` }}
-                    className={cn('w-3.5 rounded-t-sm transition-all duration-300', afterBarColor)}
+                    className={cn('w-3.5 rounded-t-sm transition-[height,background-color] duration-500 ease-out', afterBarColor)}
                   />
                 </div>
                 <div className="font-mono text-[10px] text-[var(--fg-muted)]">{bucket.label}</div>
@@ -122,15 +122,15 @@ export function StepInspectBottomPanels({
                       : t(`${item.shortLabel}：全部通过`, `${item.shortLabel}: all pass`)
                 }
                 className={cn(
-                  'flex items-center justify-between gap-1.5 rounded-lg border px-2.5 py-1.5 text-left text-xs transition-colors',
-                  clickable ? 'cursor-pointer hover:border-sky-400' : 'cursor-default',
+                  'flex items-center justify-between gap-1.5 rounded-md border px-2.5 py-1.5 text-left text-xs transition-[color,background-color,border-color,transform] duration-150 ease-out',
+                  clickable ? 'cursor-pointer hover:border-sky-400 active:scale-[0.98]' : 'cursor-default',
                   activeHit
                     ? item.severity === 'error'
-                      ? 'border-rose-200 bg-rose-50/50 text-[var(--fg-primary)] dark:border-rose-500/30 dark:bg-rose-500/10'
-                      : 'border-amber-200 bg-amber-50/50 text-[var(--fg-primary)] dark:border-amber-500/30 dark:bg-amber-500/10'
+                      ? 'border-rose-200 bg-rose-50/50 text-[var(--fg-primary)] dark:border-rose-500/35 dark:bg-rose-500/10'
+                      : 'border-amber-200 bg-amber-50/50 text-[var(--fg-primary)] dark:border-amber-500/35 dark:bg-amber-500/10'
                     : resolvedHit
-                      ? 'border-sky-200/70 bg-sky-50/40 text-[var(--fg-secondary)] dark:border-sky-500/30 dark:bg-sky-500/10'
-                      : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 text-[var(--fg-secondary)]',
+                      ? 'border-sky-200/70 bg-sky-50/40 text-[var(--fg-secondary)] dark:border-sky-500/35 dark:bg-sky-500/10'
+                      : 'border-transparent bg-[var(--bg-canvas)]/75 text-[var(--fg-secondary)]',
                 )}
               >
                 <div className="flex items-center gap-1.5 min-w-0">

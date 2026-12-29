@@ -37,9 +37,9 @@ export function DesktopStoppedOverlay({
         role="dialog"
         aria-modal="true"
         aria-label={t('RoboData 已安全退出', 'RoboData Stopped Safely')}
-        className="fixed inset-0 z-[100] flex items-center justify-center bg-[var(--bg-canvas)]/95 p-6 backdrop-blur-sm"
+        className="rd-overlay-in fixed inset-0 z-[100] flex items-center justify-center bg-[var(--bg-canvas)]/95 p-6 backdrop-blur-sm"
       >
-        <div className="w-full max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-7 text-center shadow-xl">
+        <div className="rd-dialog-in w-full max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-7 text-center shadow-xl">
           <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
             <CheckCircle2 className="h-6 w-6" />
           </div>
@@ -66,9 +66,9 @@ export function DesktopStoppedOverlay({
       role="alertdialog"
       aria-modal="true"
       aria-label={t('确认退出 RoboData？', 'Quit RoboData?')}
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/55 p-6 backdrop-blur-xs"
+      className="rd-overlay-in fixed inset-0 z-[100] flex items-center justify-center bg-black/55 p-6 backdrop-blur-xs"
     >
-      <div className="w-full max-w-md rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-panel)] p-6 shadow-2xl space-y-4">
+      <div className="rd-dialog-in w-full max-w-md rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-panel)] p-6 shadow-2xl space-y-4">
         <div className="flex items-start gap-3">
           <div
             className={

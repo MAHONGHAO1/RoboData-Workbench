@@ -128,3 +128,108 @@
 .u-cursor-y {
   border-bottom: 1px dashed var(--border-strong) !important;
 }
+
+/* Lightweight Studio micro-motion (GPU-only transform/opacity, reduced-motion safe) */
+@keyframes rd-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes rd-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes rd-popover-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes rd-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes rd-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes rd-score-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.rd-overlay-anim[data-state='open'],
+.rd-overlay-in {
+  animation: rd-fade-in 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.rd-dialog-anim[data-state='open'],
+.rd-dialog-in {
+  animation: rd-dialog-in 170ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.rd-popover-in {
+  transform-origin: top right;
+  animation: rd-popover-in 140ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.rd-toast-in {
+  animation: rd-toast-in 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.rd-panel-in {
+  animation: rd-panel-in 170ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.rd-score-pop {
+  animation: rd-score-pop 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rd-overlay-anim,
+  .rd-overlay-in,
+  .rd-dialog-anim,
+  .rd-dialog-in,
+  .rd-popover-in,
+  .rd-toast-in,
+  .rd-panel-in,
+  .rd-score-pop {
+    animation: none !important;
+  }
+}
