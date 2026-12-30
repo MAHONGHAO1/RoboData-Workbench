@@ -29,6 +29,17 @@ from .robot_profiles import resolve_robot_profile
 _GRIPPER_LAG_SKIP_RE = re.compile(r"(?:gripper|jaw|claw)", re.IGNORECASE)
 
 
+def _non_gripper_arm_dims(dims: list[int], feature_names: list[str] | None) -> list[int]:
+    """Exclude parallel-jaw gripper channels when >=2 non-gripper arm joints exist."""
+    if not feature_names:
+        return dims
+    non_grip = [
+        d for d in dims
+        if not (d < len(feature_names) and feature_names[d] and _GRIPPER_LAG_SKIP_RE.search(str(feature_names[d])))
+    ]
+    return non_grip if len(non_grip) >= 2 else dims
+
+
 def _select_continuous_dims(
     mat: np.ndarray,
     feature_names: list[str] | None,
@@ -192,17 +203,9 @@ def detect_state_action_lag_and_stall(
     a64 = action[:n, dims].astype(np.float64, copy=False)
     safe_fps = max(1.0, float(fps or 30.0))
 
-    # Exclude parallel-jaw gripper channels from arm kinematic phase-lag estimation when >=2 non-gripper joints exist,
-    # because compliant object-contact closure stalls gripper state behind gripper command by 4-6 frames legitimately.
-    lag_dims = dims
-    if feature_names:
-        non_grip = [
-            d for d in dims
-            if not (d < len(feature_names) and feature_names[d] and _GRIPPER_LAG_SKIP_RE.search(str(feature_names[d])))
-        ]
-        if len(non_grip) >= 2:
-            lag_dims = non_grip
-
+    # Exclude parallel-jaw gripper channels from arm lag & stall estimation when >=2 non-gripper joints exist,
+    # because compliant object-contact closure stalls gripper state behind gripper command legitimately.
+    lag_dims = _non_gripper_arm_dims(dims, feature_names)
     s_lag = state[:n, lag_dims].astype(np.float64, copy=False) if lag_dims != dims else s64
     a_lag = action[:n, lag_dims].astype(np.float64, copy=False) if lag_dims != dims else a64
 
@@ -258,16 +261,18 @@ def detect_state_action_lag_and_stall(
 
     lag_ms = round((best_lag / safe_fps) * 1000.0, 1)
 
-    # Position-space tracking NRMSE & sustained stall under command
+    # Position-space tracking NRMSE & sustained stall under command (arm joints; scale-floored against parked offsets)
     tracking_nrmse = 0.0
     stall_runs: list[dict[str, int]] = []
     if space == "position":
-        p2, p98 = fast_percentiles_pair(s64, 2.0, 98.0)
-        span = np.maximum(p98 - p2, 1e-3)
-        diff_norm = np.abs(a64 - s64) / span
+        p2, p98 = fast_percentiles_pair(s_lag, 2.0, 98.0)
+        raw_span = np.maximum(p98 - p2, 0.0)
+        max_arm_span = float(raw_span.max()) if raw_span.size else 0.0
+        span = np.maximum(raw_span, max(1e-3, 0.06 * max_arm_span))
+        diff_norm = np.abs(a_lag - s_lag) / span
         tracking_nrmse = round(float(np.sqrt(np.mean(diff_norm * diff_norm))), 4)
 
-        step_norm = np.abs(s64[1:] - s64[:-1]) / span
+        step_norm = np.abs(s_lag[1:] - s_lag[:-1]) / span
         cmd_err_step = diff_norm[:-1].max(axis=1)
         vel_step = step_norm.max(axis=1)
         err_thresh = 0.18 if prof == "strict" else (0.30 if prof == "relaxed" else 0.24)
@@ -398,16 +403,17 @@ def detect_joint_limit_saturation(
     )
     a64 = action.astype(np.float64, copy=False) if has_pos_action else None
     seen_dims = {h["dim"] for h in sat_hits}
-    rem_dims = [d for d in dims if d not in seen_dims]
+    rem_dims = [d for d in _non_gripper_arm_dims(dims, feature_names) if d not in seen_dims]
     if a64 is not None and rem_dims:
         sub = s64[:, rem_dims]
         lo_v = sub.min(axis=0)
         hi_v = sub.max(axis=0)
         span_v = hi_v - lo_v
+        min_active_span = max(1e-3, 0.05 * (float(span_v.max()) if span_v.size else 0.0))
         asub = a64[:-1, rem_dims]
         push_hi = asub >= (hi_v + 0.10 * span_v)
         push_lo = asub <= (lo_v - 0.10 * span_v)
-        cand_cols = np.flatnonzero((span_v > 1e-3) & (((push_hi.sum(axis=0)) >= min_run) | ((push_lo.sum(axis=0)) >= min_run)))
+        cand_cols = np.flatnonzero((span_v >= min_active_span) & (((push_hi.sum(axis=0)) >= min_run) | ((push_lo.sum(axis=0)) >= min_run)))
         for idx_c in cand_cols.tolist():
             d = rem_dims[idx_c]
             col = sub[:, idx_c]

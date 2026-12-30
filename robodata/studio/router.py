@@ -466,6 +466,7 @@ def run_batch_action(session_id: str, request: BatchActionRequest):
             session_id,
             action=request.action,
             score_threshold=request.score_threshold,
+            keep_ratio=request.keep_ratio,
             task_text=request.task_text,
             find_text=request.find_text,
             replace_text=request.replace_text,

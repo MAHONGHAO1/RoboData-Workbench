@@ -362,13 +362,13 @@ export function TimelinePlot({
     <section className="flex h-[245px] shrink-0 flex-col border-t border-[var(--border-subtle)] bg-[var(--bg-panel)]">
       {/* Telemetry Header + Channel Legend + Issue Red-Dot Jumpers */}
       <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3">
-        <div className="flex items-center gap-2 min-w-0">
-          <div className="flex items-center rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-0.5 text-[11px]">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <div className="flex shrink-0 items-center rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-0.5 text-[11px]">
             <button
               type="button"
               onClick={() => setSeriesMode('action')}
               className={cn(
-                'rounded px-2 py-0.5 cursor-pointer transition-colors',
+                'rounded px-2 py-0.5 cursor-pointer transition-colors whitespace-nowrap',
                 seriesMode === 'action' ? 'bg-sky-500/20 text-sky-400 font-medium' : 'text-[var(--fg-muted)]',
               )}
             >
@@ -378,7 +378,7 @@ export function TimelinePlot({
               type="button"
               onClick={() => setSeriesMode('state')}
               className={cn(
-                'rounded px-2 py-0.5 cursor-pointer transition-colors',
+                'rounded px-2 py-0.5 cursor-pointer transition-colors whitespace-nowrap',
                 seriesMode === 'state' ? 'bg-sky-500/20 text-sky-400 font-medium' : 'text-[var(--fg-muted)]',
               )}
             >
@@ -417,13 +417,13 @@ export function TimelinePlot({
           )}
 
           {/* Compact channel color dots */}
-          <div className="hidden lg:flex items-center gap-2 overflow-hidden">
+          <div className="hidden lg:flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
             {visibleChannels.map((_ch, i) => {
               const dimIdx = startDim + i;
               return (
-                <span key={dimIdx} className="inline-flex items-center gap-1 text-[10px] font-mono text-[var(--fg-muted)]">
+                <span key={dimIdx} className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[10px] font-mono text-[var(--fg-muted)]">
                   <span
-                    className="h-2 w-2 rounded-full"
+                    className="h-2 w-2 shrink-0 rounded-full"
                     style={{ backgroundColor: CHANNEL_COLORS[dimIdx % CHANNEL_COLORS.length] }}
                   />
                   {episode.channel_names[dimIdx] ?? `ch_${dimIdx}`}
@@ -434,7 +434,7 @@ export function TimelinePlot({
         </div>
 
         {/* Clickable Red Anomaly Jumpers + Repair Before/After Toggle */}
-        <div className="flex items-center gap-1.5 overflow-x-auto">
+        <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto">
           {totalRepairCount > 0 && (
             <button
               type="button"

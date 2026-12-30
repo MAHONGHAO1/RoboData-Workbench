@@ -17,6 +17,7 @@ from typing import Any
 
 import numpy as np
 
+from .cohort_curation import compute_cohort_curation
 from .dataset_toxicity import (
     build_toxicity_alerts,
     compute_action_conflicts,
@@ -499,6 +500,10 @@ def compute_dataset_insights(
     )
     workspace_coverage = compute_workspace_coverage(active_eps, eff_mats, trims, feature_names)
     diversity_selection = compute_diversity_selection(active_eps, duplicate_clusters)
+    cohort_curation = compute_cohort_curation(
+        active_eps, eff_mats, trims, task_overrides, action_conflicts,
+        outcome_triage, feature_names, fps=fps,
+    )
 
     alerts: list[dict[str, Any]] = []
     penalty = 0.0
@@ -575,4 +580,5 @@ def compute_dataset_insights(
         "action_conflicts": action_conflicts,
         "workspace_coverage": workspace_coverage,
         "diversity_selection": diversity_selection,
+        "cohort_curation": cohort_curation,
     }

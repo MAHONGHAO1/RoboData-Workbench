@@ -66,10 +66,12 @@ class BatchActionRequest(BaseModel):
         "adopt_lag_alignments",
         "smooth_high_jerk",
         "apply_diversity_dedup",
+        "apply_cohort_curation",
         "relabel_tasks",
         "reset_all",
     ]
     score_threshold: int = Field(default=60, ge=0, le=100)
+    keep_ratio: float | None = Field(default=None, ge=0.2, le=0.98)
     task_text: str | None = None
     find_text: str | None = None
     replace_text: str | None = None

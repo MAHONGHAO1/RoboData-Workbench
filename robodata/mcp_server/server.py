@@ -73,8 +73,8 @@ def _register_core_tools(mcp: Any, manager: StudioManager, ro: Any, mut: Any) ->
     @mcp.tool(
         name="run_quality_check",
         description=(
-            "Run RoboData's 23+1 embodied QC engine and Layer-4 dataset toxicity/insights "
-            "(action conflicts, workspace coverage, duplicates, outcome triage) via session_id or data_root."
+            "Run RoboData's 23+1 embodied QC engine and Layer-3/4 dataset insights "
+            "(action conflicts, workspace coverage, duplicates, outcome triage, cohort curation)."
         ),
         annotations=ro,
     )
@@ -138,6 +138,7 @@ def _register_core_tools(mcp: Any, manager: StudioManager, ro: Any, mut: Any) ->
         smooth_configs: dict[str, dict[str, Any] | None] | None = None,
         batch_action: str | None = None,
         score_threshold: int = 60,
+        keep_ratio: float | None = None,
         episode_indices: list[int] | None = None,
         save_sidecar: bool = False,
         import_recipe: dict[str, Any] | None = None,
@@ -154,6 +155,7 @@ def _register_core_tools(mcp: Any, manager: StudioManager, ro: Any, mut: Any) ->
             smooth_configs=smooth_configs,
             batch_action=batch_action,
             score_threshold=score_threshold,
+            keep_ratio=keep_ratio,
             episode_indices=episode_indices,
             save_sidecar=save_sidecar,
             import_recipe=import_recipe,

@@ -214,6 +214,7 @@ def edit_recipe_op(
     smooth_configs: dict[str, dict[str, Any] | None] | None = None,
     batch_action: str | None = None,
     score_threshold: int = 60,
+    keep_ratio: float | None = None,
     episode_indices: list[int] | None = None,
     save_sidecar: bool = False,
     import_recipe: dict[str, Any] | None = None,
@@ -229,6 +230,7 @@ def edit_recipe_op(
             session.session_id,
             action=batch_action,
             score_threshold=score_threshold,
+            keep_ratio=keep_ratio,
             episode_indices=episode_indices,
         )
     has_patch = any(

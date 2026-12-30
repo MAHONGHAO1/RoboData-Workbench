@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from .cohort_curation import apply_keep_ratio_to_curation
 from .curation import (
     compute_before_after_summary,
     normalize_segments,
@@ -441,12 +442,34 @@ def _batch_apply_diversity_dedup(
     return affected
 
 
+def _batch_apply_cohort_curation(
+    session: StudioSession,
+    decisions: dict[str, str],
+    keep_ratio: float | None = None,
+) -> int:
+    ins = session.insights()
+    curation = ins.get("cohort_curation") or {}
+    drop_ids = (
+        apply_keep_ratio_to_curation(curation, keep_ratio)
+        if keep_ratio is not None
+        else (curation.get("recommended_drop_indices") or [])
+    )
+    affected = 0
+    for ep_idx in drop_ids:
+        key = str(int(ep_idx))
+        if decisions.get(key) != "drop":
+            decisions[key] = "drop"
+            affected += 1
+    return affected
+
+
 def apply_batch_action(
     session: StudioSession,
     *,
     recipe_cache_root: Path | None,
     action: str,
     score_threshold: int = 60,
+    keep_ratio: float | None = None,
     task_text: str | None = None,
     find_text: str | None = None,
     replace_text: str | None = None,
@@ -488,6 +511,8 @@ def apply_batch_action(
             affected = _batch_smooth_high_jerk(session, decisions, smooth_configs)
         elif action == "apply_diversity_dedup":
             affected = _batch_apply_diversity_dedup(session, decisions)
+        elif action == "apply_cohort_curation":
+            affected = _batch_apply_cohort_curation(session, decisions, keep_ratio)
         elif action == "reset_all":
             affected = (
                 len(decisions) + len(trims) + len(task_overrides) + len(segments)
