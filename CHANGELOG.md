@@ -2,18 +2,24 @@
 
 本文件按「新增」「调整与优化」「修复」「移除」四栏记录每个版本的实际变动，未发生的栏目不列出。
 
-## 未发布
+## v2.7.0（2026-12-29）· 4×4 Block-QA 视觉质检、3×3/1×3 VLM 预标注、界面精修与二级嵌套 MCAP
 
 ### 新增
 - 纯 NumPy 4×4 分块视觉质检模块 `robodata/studio/block_qa.py`，在 945 条全帧无参考质检序列上达到序列 ROC-AUC `97.90%`、帧级 ROC-AUC `99.19%`、CPU `782.8 FPS`、盲测四类归因 Macro-F1 `87.59%`，避开全部 `9/9` 末端冻结，零新增第三方依赖。
-- 质量感知 3×3 与 1×3 VLM 关键帧拼图采样 `robodata/studio/keyframe_sampler.py`（支持 `k=3` 轻量三帧 `[0, t_grasp, n-1]` 自动生成 `960×240` 横条拼图），已接入 `vlm_engine.py`、`router_vlm.py` 与 MCP `analysis_ops.py`；干净原片 `n=36` 同等九宫格预算下，对齐 BF1@0.5s 较均匀九宫格提升 `+20.37 pp`（Gemma-4-26B：`30.56% → 50.93%`）/ `+36.11 pp`（Gemini-3.1-Flash-Lite：`27.78% → 63.89%`）；1×3 解耦模式在 625 / 1,423 Token 下将双模型随机干扰语义准确率由 `61.1% / 77.8%` 提升至 `86.1% / 86.1%`。
+- 质量感知 3×3 与 1×3 VLM 关键帧拼图采样 `robodata/studio/keyframe_sampler.py`（支持 `k=3` 轻量三帧 `[0, t_grasp, n-1]` 自动生成 `960×240` 横条拼图与免训练双臂 L→R 交接动态规划辅助），已接入 `vlm_engine.py`、`router_vlm.py` 与 MCP `analysis_ops.py`；干净原片 `n=36` 同等九宫格预算下，对齐 BF1@0.5s 较均匀九宫格提升 `+20.37 pp`（Gemma-4-26B：`30.56% → 50.93%`）/ `+36.11 pp`（Gemini-3.1-Flash-Lite：`27.78% → 63.89%`）；1×3 解耦模式在 625 / 1,423 Token 下将双模型随机干扰语义准确率由 `61.1% / 77.8%` 提升至 `86.1% / 86.1%`。
+- 支持二级嵌套 ROS 2 MCAP 批次目录发现与只读加载（如 `batch/epXX/recording/recording_0.mcap`，PR #32，贡献者 `@DDDB479`），含自然排序、3 级多批次防塌缩、混合格式保护与 NAS 浅探测零额外 I/O 边界，并补充 `tests/test_mcap_two_level_nested.py`。
+- 新增界面设计规范 `DESIGN.md`，统一 Obsidian 暗黑工作站与 Clean Lab 浅色实验室配色，精修微动效与主按钮层级。
 - 视觉质检与云端 VLM 实验附录（`docs/QC_BENCHMARK.md`、`docs/BENCHMARKS_CLOUD.md` 含 §8.5 四路 QA-Motion 协同与 1×3 消融）、6 张中英文对照图与回归单测 `tests/test_v270_block_qa_and_3x3_vlm.py`。
 
 ### 调整与优化
+- 向量化 `block_qa.py` 百分位与梯度计算，并在 `video_probe.py` 顺序帧抽检中跳过冗余 GOP 回绕，显著加快百集 Stage-2 深度扫描速度。
 - 将 `keyframe_sampler.py` 默认视觉质检融合策略由异常区间特征线性插值升级为“保留原始运动速度曲线 + 仅对落入异常帧的关键帧做局部干净替换”（`qa_swap_only`），消除超球面弦长坍缩引发的假运动谷值；随机干扰下双模型较旧插值版本分别提升 `+8.33 pp` BF1（Gemma，`p=0.0225`）与 `+12.96 pp` BF1（Gemini，`p=0.0149`），同时在 202 段全量验证中保持 `0/51` 末端冻结漏检。
 - 将 `visual_qc.py` 与 `vlm_engine.py` 底层算法拆至独立模块并保留向后兼容重导出，外部接口与默认行为不变。
-- `block_qa.py` 黑帧 p99 检测增加均值短路优化，保持百集基准达标。
-- 重写中英文 README，首页聚焦核心能力与实测结果，统计明细统一下沉至附录。
+- 升级前端 15 项依赖（PR #34：Vite 8、TypeScript 5.9、Three.js 0.188 等）及非破坏性 Python 依赖（`fastapi`、`pytest`、`httpx`、`ruff`；`mcp` 继续保持 `<2` 锁定直至 MCPServer v2 迁移）。
+- 重写中英文 README 并刷新深浅双色界面截图与中英文实操动图，首页聚焦核心能力与实测结果，统计明细统一下沉至附录。
+
+### 修复
+- 补齐短片段 `k=3` 关键帧采样边界保护、`clean_indices` 去重，并在三帧在线 VLM 采样路径中启用坏帧就近替换。
 
 ### 移除
 - 清理中英文 README 中的堆叠括号说明与防御性免责套话。

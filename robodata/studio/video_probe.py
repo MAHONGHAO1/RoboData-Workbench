@@ -102,21 +102,32 @@ def _sample_video_keyframes(
         with av.open(str(resolved)) as container:
             stream = container.streams.video[0]
             tb = float(stream.time_base) if stream.time_base else (1.0 / max(fps, 1.0))
+            tol = 0.6 / max(fps, 1.0)
+            frame_iter = None
+            last_f_ts = -1e9
             for idx in indices:
                 target_ts = seg_pts[idx]
-                seek_pts = int(max(0.0, target_ts) / tb)
-                try:
-                    container.seek(seek_pts, stream=stream, backward=True, any_frame=False)
-                except av.error.FFmpegError:
-                    container.seek(0, stream=stream)
+                # Only seek if we have not started decoding or the next sample is far ahead (> 1.5 s);
+                # otherwise continue decoding forward in the current GOP without rewinding to keyframe 0.
+                if frame_iter is None or target_ts < last_f_ts - tol or (target_ts - last_f_ts) > 1.5:
+                    seek_pts = int(max(0.0, target_ts) / tb)
+                    try:
+                        container.seek(seek_pts, stream=stream, backward=True, any_frame=False)
+                    except av.error.FFmpegError:
+                        container.seek(0, stream=stream)
+                    frame_iter = container.decode(stream)
+                    last_f_ts = -1e9
                 got = None
-                for frame in container.decode(stream):
+                for frame in frame_iter:
                     f_ts = float(frame.pts * stream.time_base) if (frame.pts is not None and stream.time_base) else target_ts
                     got = frame
-                    if f_ts >= target_ts - (0.6 / max(fps, 1.0)):
+                    last_f_ts = f_ts
+                    if f_ts >= target_ts - tol:
                         break
                 if got is not None:
-                    gray_hi = got.reformat(width=320, height=180, format="gray").to_ndarray()
+                    out_w = min(320, int(got.width or 320))
+                    out_h = min(180, int(got.height or 180))
+                    gray_hi = got.reformat(width=out_w, height=out_h, format="gray").to_ndarray()
                     sampled.append((idx, target_ts - segment_start, gray_hi.astype(np.float32)))
     except Exception:
         return []

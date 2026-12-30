@@ -45,9 +45,10 @@ To stay fast, reliable, and framework-neutral:
 - Read-only parsing and export passthrough of `meta/calibration.json` (camera intrinsics & Eye-to-Hand / Eye-in-Hand transforms with 3D frustum overlays) and `meta/sync_audit.jsonl`.
 - 50 Hz bimanual motion-weighted phase lag detection (zero-phase `[1, 2, 1]/4` pre-filter) and cohort-relative excess-lag alignment (`ALOHA` 5-frame lag recall `4/8 → 8/8`, `@20k` transfer `46.7%`).
 
-### `v2.7` (In `main`, upcoming release) — Pure-NumPy 4×4 Block-QA & 3×3 VLM Pre-Annotation
-- Extracted `robodata/studio/block_qa.py` (sequence ROC-AUC `97.90%`, frame AUC `99.19%`, `782.8 FPS` CPU scoring, blind 4-class Macro-F1 `87.59%`, `9/9` terminal freezes avoided) with zero new dependencies.
-- Extracted `robodata/studio/keyframe_sampler.py` for motion-inflection 3×3 keyframe grids (`+20.37 pp` Gemma / `+36.11 pp` Gemini aligned BF1 over uniform 3×3; decoupled CPU valley + VLM reaches `65.83% mIoU / 78.70% BF1`).
+### `v2.7` (Shipped) — Pure-NumPy 4×4 Block-QA, 3×3/1×3 VLM Pre-Annotation, UI Polish & 2-Level MCAP
+- Extracted `robodata/studio/block_qa.py` (sequence ROC-AUC `97.90%`, frame AUC `99.19%`, `782.8 FPS` CPU scoring, blind 4-class Macro-F1 `87.59%`, `9/9` terminal freezes avoided) with vectorized percentile/gradient ops and redundant GOP-rewind skipping for faster Stage-2 deep scans.
+- Extracted `robodata/studio/keyframe_sampler.py` with swap-only QA curve preservation (`qa_swap_only_3x3`), lightweight `1×3` strip mode, and zero-training bimanual handoff DP (`+20.37 pp` Gemma / `+36.11 pp` Gemini aligned BF1 over uniform 3×3; decoupled CPU valley + VLM reaches `65.83% mIoU / 78.70% BF1`).
+- Shipped Obsidian / Clean Lab UI polish (`DESIGN.md`) and 2-level nested ROS 2 MCAP batch discovery (`batch/epXX/recording/*.mcap`) with natural sorting and bounded NAS shallow probing.
 
 ### Next — Collection-Time Watchdog & Declarative Dataset Mixtures
 - **`robodata watch` Collection-Time Sentinel**: Zero-hardware-intrusion folder watcher that inspects each newly recorded episode within seconds of file close and surfaces live rig/operator yield alerts (camera freeze, servo stall, exposure drift).
