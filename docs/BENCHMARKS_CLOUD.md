@@ -1,20 +1,25 @@
-# Cloud GPU Multi-Track Benchmarks — Unified `robodata-workbench==2.4.4 / 2.4.5 / 2.6.2` Suite
+# Cloud Benchmarks (`robodata-workbench==2.4.4 / 2.4.5 / 2.6.2 / 2.7.0`)
 
-Every table below comes from end-to-end NVIDIA cloud GPU runs (`A100-SXM4 40GB bf16`, `RTX PRO 6000 Blackwell 96GB bf16`, `L4 24GB bf16`, and `T4 15GB fp16`) using **unmodified official HuggingFace LeRobot policies** (`ACTPolicy` and `DiffusionPolicy`) and **zero ground-truth fault labels** during curation.
+All runs below use **zero ground-truth fault labels** during curation:
+
+- **Sections 1–7 (Policy training & export)**: NVIDIA cloud GPU runs (`A100 40GB bf16`, `RTX PRO 6000 Blackwell 96GB bf16`, `L4 24GB bf16`, `T4 15GB fp16`) with unmodified HuggingFace `ACTPolicy` and `DiffusionPolicy` across 3 seeds (`42, 102, 202`). No VLA models are benchmarked here yet. ALOHA (§1), mixed-fault SO-101 (§3), and PushT (§6) inject field faults onto public datasets; native SO-101 (§4) and TAPTIC (§5) run on unmodified real recordings.
+- **Section 8 (Visual QC & VLM pre-annotation)**: Inference-only evaluation with off-the-shelf cloud VLMs (`gemma-4-26b-a4b-it` and `gemini-3.1-flash-lite-preview`), testing our Block-QA filter and keyframe sampler for video labeling—not VLM training.
 
 ![RoboData v2.6.2 Read-Only Embodied Data Curation & Repair Pipeline](assets/robodata-v262-architecture.png)
 
-Tracks 1–6 were run end-to-end under `robodata-workbench==2.4.4` with **100% homogeneous hardware / precision / batch size** across all arms and all 3 training seeds (`42, 102, 202`). Under `robodata-workbench==2.4.5` (adaptive zero-Nyquist smoothing + post-smooth residual check), we ran a **controlled single-variable ablation** (`arm_b_v245 × 3` seeds) on identical A100 (Track 1 ALOHA) and L4 (Track 3 PushT) hardware while reusing the unchanged deterministic `arm_a/d/v1/c` baselines. We report wins, ties, and physical trade-offs verbatim (two-sided exact McNemar / Wilcoxon `p` and 10,000-resample paired bootstrap 95% CIs).
+Tracks 1–6 ran end-to-end under `v2.4.4` with identical hardware, precision, and batch size across every arm and seed. For `v2.4.5` and `v2.6.2`, we ran controlled 3-seed reruns on the same hardware while reusing the unchanged deterministic baselines. Wins, ties, and trade-offs are reported verbatim (two-sided exact McNemar / Wilcoxon `p` and 10,000-resample paired bootstrap 95% CIs).
 
 ## Reproducible Colab Notebooks
 
-| Track | Policy / Hardware | Status | Notebook |
-| :--- | :--- | :---: | :---: |
-| 1. 3D Bimanual ALOHA 5-Arm × 3-Seed + 4-Format Export | Official `ACTPolicy` (`480×640`, A100 `bf16` + T4 NVENC) | Complete (`15/15`) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_01_aloha_and_export_bench.ipynb) |
-| 2. 2D PushT 5-Arm × 3-Seed Closed-Loop | Official `DiffusionPolicy` (L4 `bf16`) | Complete (`15/15`) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_02_pusht_diffusion.ipynb) |
-| 3. Real 6-DoF SO-101 Mixed Faults 5-Arm × 3-Seed | Official `ACTPolicy` (`480×640`, Blackwell G4 `bf16`) | Complete (`15/15`) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_03_so101_real_vla.ipynb) |
-| 4. Real 6-DoF SO-101 **Zero-Injection Native** 2-Arm × 3-Seed | Official `ACTPolicy` (`480×640`, Blackwell G4 `bf16`) | Complete (`6/6`) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_04_so101_native_real.ipynb) |
-| 5. Real Haptic Dexterous `TAPTIC` **Zero-Injection Native** 2-Arm × 3-Seed | Official `ACTPolicy` (`480×640` dual-cam, T4 `fp16`) | Complete (`6/6`) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_05_taptic_native_real.ipynb) |
+| Track | Data Setup | Policy / Hardware | Status | Notebook |
+| :--- | :--- | :--- | :---: | :---: |
+| Tracks 1–2 · 3D Bimanual ALOHA + 4-Format Export | Injected faults | Official `ACTPolicy` (`480×640`, A100 `bf16` + T4 NVENC) | Complete (`15/15`) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_01_aloha_and_export_bench.ipynb) |
+| Track 3 · 2D PushT Closed-Loop (5-Arm × 3-Seed) | Injected faults | Official `DiffusionPolicy` (L4 `bf16`) | Complete (`15/15`) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_02_pusht_diffusion.ipynb) |
+| Track 4 · Real 6-DoF SO-101 Mixed Faults (5-Arm × 3-Seed) | Injected faults | Official `ACTPolicy` (`480×640`, Blackwell G4 `bf16`) | Complete (`15/15`) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_03_so101_real_vla.ipynb) |
+| Track 5 · Real 6-DoF SO-101 Native (2-Arm × 3-Seed) | **Zero-injection** | Official `ACTPolicy` (`480×640`, Blackwell G4 `bf16`) | Complete (`6/6`) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_04_so101_native_real.ipynb) |
+| Track 6 · Real Haptic Dexterous `TAPTIC` (2-Arm × 3-Seed) | **Zero-injection** | Official `ACTPolicy` (`480×640` dual-cam, T4 `fp16`) | Complete (`6/6`) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_05_taptic_native_real.ipynb) |
+
+*Note: `colab_03_so101_real_vla.ipynb` is named after the `svla_so101_pickplace` dataset, but trains `ACTPolicy`.*
 
 ---
 
@@ -158,7 +163,9 @@ To isolate pure repair-operator synergy from sample-size rescue, all four factor
 
 ---
 
-## 8. Visual Block-QA & Quality-Aware 3×3 VLM Pre-Annotation (`3` Platforms × `2` Cloud VLMs = `1,638` Evaluations)
+## 8. Visual Block-QA & VLM Pre-Annotation (`3` Platforms × `2` Cloud VLMs = `1,638` Evaluations)
+
+Both `gemma-4-26b-a4b-it` and `gemini-3.1-flash-lite-preview` are called off the shelf (not trained here) to test how much Block-QA filtering and keyframe sampling improve video phase labeling.
 
 Evaluated across `202` real manipulation episodes (`506` camera streams, `85,610` frames) spanning `SO-100`, `SO-101`, and `UTokyo-xArm`. Keyframe sampling uses ResNet-18 512-D penultimate GAP embeddings + 4×4 Block-QA active-tile screening; RoboData's zero-dependency runtime uses pure-NumPy Block-QA + lightweight 768-D Pillow/NumPy visual descriptors or cached state/action velocity. Full NR-IQA details live in [QC_BENCHMARK.md](QC_BENCHMARK.md).
 

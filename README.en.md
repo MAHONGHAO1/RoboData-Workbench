@@ -124,11 +124,13 @@ Foxglove and Rerun are great for log playback, and the LeRobot CLI handles train
 
 ## Benchmarks
 
-Two sets of experiments test whether repairing salvageable runs actually helps downstream policies over drop-only filtering, and how well pure-NumPy Block-QA and keyframe sampling hold up on real robot video. No ground-truth fault labels are given during curation.
+No ground-truth fault labels are given during curation or keyframe sampling.
 
-### 1. Closed-loop policy training: repair vs. drop-only
+### 1. Policy training: repair vs. drop-only
 
-Evaluated with unmodified HuggingFace `ACTPolicy` and `DiffusionPolicy` across 3 seeds. On held-out 3D bimanual ALOHA pose `#1034`:
+All policy runs use unmodified HuggingFace `ACTPolicy` or `DiffusionPolicy` across 3 seeds (no VLA benchmarks yet). ALOHA, PushT, and the first SO-101 run inject common field faults—blackouts, spikes, lag, tremor—onto public datasets; the last two real-robot runs use unmodified data as-is.
+
+On held-out 3D bimanual ALOHA pose `#1034`:
 
 ![3D Bimanual ALOHA 2x2 closed-loop rollout comparison](docs/assets/aloha-3d-2x2-v244.gif)
 *Official `ACTPolicy` @ 20k steps (pose `#1034`): top row raw dirty and the old 17-rule baseline both fail cube transfer; bottom row RoboData auto-clean and the clean oracle both complete the bimanual handover.*
@@ -171,17 +173,17 @@ uv run --locked python scripts/bench_v220_qc_accuracy.py
 ```
 
 Reproducible Colab notebooks:
-- [ALOHA & 4-format export](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_01_aloha_and_export_bench.ipynb)
-- [PushT DiffusionPolicy](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_02_pusht_diffusion.ipynb)
-- [SO-101 injected faults](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_03_so101_real_vla.ipynb)
-- [SO-101 zero-injection native](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_04_so101_native_real.ipynb)
-- [TAPTIC tactile dexterous](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_05_taptic_native_real.ipynb)
+- [ALOHA `ACTPolicy` & 4-format export](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_01_aloha_and_export_bench.ipynb)
+- [PushT `DiffusionPolicy`](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_02_pusht_diffusion.ipynb)
+- [SO-101 injected faults `ACTPolicy`](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_03_so101_real_vla.ipynb)
+- [SO-101 zero-injection native `ACTPolicy`](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_04_so101_native_real.ipynb)
+- [TAPTIC tactile dexterous `ACTPolicy`](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_05_taptic_native_real.ipynb)
 
 </details>
 
-### 2. Pure-NumPy 4×4 Block-QA & VLM keyframe sampling
+### 2. Visual QC & VLM pre-annotation sampling
 
-Benchmarked across real SO-100, SO-101, and UTokyo-xArm manipulation videos on 945 stride-1 NR-IQA sequences and two cloud VLMs:
+Benchmarked on real SO-100, SO-101, and UTokyo-xArm videos: 945 stride-1 sequences for pure-NumPy Block-QA, plus off-the-shelf cloud VLM runs for automatic phase labeling. No VLM is trained here—we only measure whether filtering and keyframe sampling improve label accuracy and token cost:
 
 - **Block-QA visual screening**: 97.90% sequence ROC-AUC, 99.19% frame ROC-AUC, and 782.8 FPS single-core CPU scoring with zero OpenCV dependency. Across 354 unmodified static-camera streams it raised only 2 alarms, avoiding the background-texture false positives typical of global sharpness scores.
 - **Bad-tile avoidance & phase pre-annotation**: Across 202 episodes, `qa_swap_only_3x3` (keeping the raw motion-speed curve and locally swapping only flagged keyframes) cuts bad-tile rates under random corruption from 14.25% to 1.10% while avoiding all terminal freezes. Under identical 3×3 token budgets on clean clips, aligned BF1@0.5s beats uniform grids by +20.37 pp on Gemma-4-26B and +36.11 pp on Gemini-3.1-Flash-Lite. Delegating timing to CPU motion valleys and sending a `1×3` strip (`[0, t_grasp, n-1]`) cuts prompt tokens to ~625–1,423 while reaching 86.1% semantic accuracy under random corruption on both models.
