@@ -130,17 +130,19 @@ Foxglove 和 Rerun 擅长录包回放，LeRobot CLI 负责训练和基础格式�
 
 ## 实测结果
 
-下面两组实验验证两件事：把可救的轨迹修好留下，相比遇错全删，对策略训练到底有没有实打实的收益；纯 NumPy Block-QA 和关键帧采样在真实机械臂视频上稳不稳。清洗阶段均不提供任何故障真值标签。
+清洗与抽帧实验全程不提供故障真值标签。
 
 ### 1. 策略训练对比：修好留下 vs. 遇错全删
 
-全部用 HuggingFace 官方原版 `ACTPolicy` 与 `DiffusionPolicy` 跑三随机种子。先看 3D 双臂 ALOHA 在保留场景 `#1034` 下的闭环回放：
+策略模型用 HuggingFace 原版 `ACTPolicy` 和 `DiffusionPolicy` 各跑 3 个随机种子（暂未测 VLA）。ALOHA、PushT 和第一组 SO-101 在公开集里人工掺入了黑屏、飞点、滞后等常见故障；后两组真机实验直接跑零注噪原盘。
+
+先看 3D 双臂 ALOHA 在保留场景 `#1034` 下的闭环回放：
 
 ![3D 双臂 ALOHA 同场景 2×2 闭环对比](docs/assets/aloha-3d-2x2-v244.gif)
-*官方 `ACTPolicy` 2 万步闭环对比，保留场景 `#1034`：上排原始脏数据与旧 17 规则基线都没完成交接；下排 RoboData 自动清洗结果与全纯净上限都完成了双臂交接。*
+*官方 `ACTPolicy` 2 万步闭环对比，保留场景 `#1034`：上排脏数据与旧 17 规则基线都没完成交接；下排 RoboData 自动清洗结果与纯净上限都完成了双臂交接。*
 
-- **3D 双臂 ALOHA · `ACTPolicy`**：坏片检出 F1 为 100.0%（旧 17 规则 50.0%），50 Hz 双臂控制滞后召回率由 4/8 提到 8/8。2 万步全转移成功率达到 **46.7%**，比遇错全删高 14.0 个百分点，比原始脏数据高 15.3 个百分点，动作抖动压到 30.9 rad/s²（纯净上限 29.4）。
-- **2D PushT · `DiffusionPolicy`**：坏片检出 F1 为 99.2%，160 条有效轨迹保住 159 条。2 万步 IoU 达到 **77.0%**，比遇错全删高 19.9 个百分点，比原始脏数据高 12.5 个百分点；≥95% 高精度推到位比例由全删的 18.7% 升到 50.7%（纯净上限 48.7%），动作加速度抖动下降 46.3%。
+- **3D 双臂 ALOHA · `ACTPolicy`**：坏片检出 F1 为 100.0%（旧 17 规则 50.0%），50 Hz 双臂控制滞后召回率由 4/8 提到 8/8。2 万步全转移成功率达到 **46.7%**，比遇错全删高 14.0 个百分点，比脏数据高 15.3 个百分点，动作抖动压到 30.9 rad/s²（纯净上限 29.4）。
+- **2D PushT · `DiffusionPolicy`**：坏片检出 F1 为 99.2%，160 条有效轨迹保住 159 条。2 万步 IoU 达到 **77.0%**，比遇错全删高 19.9 个百分点，比脏数据高 12.5 个百分点；≥95% 高精度推到位比例由全删的 18.7% 升到 50.7%（纯净上限 48.7%），动作加速度抖动下降 46.3%。
 
 | 3D ALOHA 处理方式 | 坏片 F1 | 保留轨迹 | 2 万步成功率 | 动作抖动 ↓ |
 | :--- | ---: | ---: | ---: | ---: |
@@ -177,17 +179,17 @@ uv run --locked python scripts/bench_v220_qc_accuracy.py
 ```
 
 云端复现笔记本：
-- [ALOHA 与 4 格式导出](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_01_aloha_and_export_bench.ipynb)
-- [PushT DiffusionPolicy](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_02_pusht_diffusion.ipynb)
-- [SO-101 混合故障](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_03_so101_real_vla.ipynb)
-- [SO-101 零注噪原生](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_04_so101_native_real.ipynb)
-- [TAPTIC 触觉灵巧手](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_05_taptic_native_real.ipynb)
+- [ALOHA `ACTPolicy` 与 4 格式导出](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_01_aloha_and_export_bench.ipynb)
+- [PushT `DiffusionPolicy`](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_02_pusht_diffusion.ipynb)
+- [SO-101 混合故障 `ACTPolicy`](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_03_so101_real_vla.ipynb)
+- [SO-101 零注噪原生 `ACTPolicy`](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_04_so101_native_real.ipynb)
+- [TAPTIC 触觉灵巧手 `ACTPolicy`](https://colab.research.google.com/github/MAHONGHAO1/RoboData-Workbench/blob/main/notebooks/colab_05_taptic_native_real.ipynb)
 
 </details>
 
-### 2. 纯 NumPy 4×4 Block-QA 与 VLM 关键帧采样
+### 2. 视觉质检与 VLM 预标注抽帧
 
-在 SO-100、SO-101 和 UTokyo-xArm 三套真实操作视频上测了 945 条无参考质检序列，并做了两轮云端双视觉模型评测：
+基于 SO-100、SO-101 和 UTokyo-xArm 真机视频：先用 945 条序列测纯 NumPy Block-QA 质检，再用现成云端 VLM 测视频自动切段与打标。这里不训 VLM，只测先排雷抽帧后能不能标得更准、更省 Token：
 
 - **Block-QA 视觉质检**：序列 ROC-AUC 97.90%，帧级 ROC-AUC 99.19%，单核 CPU 评分速度 782.8 FPS（零 OpenCV 依赖）。354 路未退化的固定机位流里只误报了 2 路，换个桌面纹理不会像传统全图清晰度那样满屏告警。
 - **关键帧防踩雷与切段预标注**：在 202 段真实视频上，改用 `qa_swap_only_3x3`（保留原始运动速度曲线，只就近替换落入坏帧的关键格）后，随机干扰下的坏格混入率从 14.25% 降到 1.10%，末端冻结全部避开。同样九宫格 Token 预算下，干净原片对齐边界命中率 BF1@0.5s 在 Gemma-4-26B 和 Gemini-3.1-Flash-Lite 上分别比均匀采样高 20.37 和 36.11 个百分点；如果由 CPU 运动谷值定边界、只送起/抓/终三帧组成的 `1×3` 横条给 VLM 填语义，Token 降到 625–1,423 左右，随机干扰下两个模型的语义准确率都达到 86.1%。
