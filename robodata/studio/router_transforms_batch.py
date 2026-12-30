@@ -39,6 +39,8 @@ class TransformSpecModel(BaseModel):
     unit_convert: Literal["none", "deg2rad", "rad2deg"] = "none"
     unit_dims: list[int] | None = None
     action_mode: Literal["keep", "abs_to_delta", "delta_to_abs"] = "keep"
+    image_orientation: Literal["none", "rotate_180", "flip_h", "flip_v"] = "none"
+    camera_orientations: dict[str, Literal["none", "rotate_180", "flip_h", "flip_v"]] | None = None
 
 
 class AdvancedExportRequest(BaseModel):

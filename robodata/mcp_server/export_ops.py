@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 import uuid
 
 from .. import gc as gc_mod
@@ -36,6 +36,8 @@ def export_dataset_op(
     skip_short: bool = True,
     val_ratio: float = 0.0,
     transforms: dict[str, Any] | None = None,
+    image_orientation: Literal["none", "rotate_180", "flip_h", "flip_v"] = "none",
+    camera_orientations: dict[str, Literal["none", "rotate_180", "flip_h", "flip_v"]] | None = None,
     confirm: bool = False,
     manager: StudioManager | None = None,
 ) -> dict[str, Any]:
@@ -68,6 +70,15 @@ def export_dataset_op(
         stamp = f"{safe_export_stem(session.root_path)}_{suffix}_{ts_tag}_{uuid.uuid4().hex[:4]}"
         out_path = (Path(resolve_default_export_root()) / stamp).resolve()
 
+    eff_transforms: dict[str, Any] | None = dict(transforms) if isinstance(transforms, dict) else transforms
+    if image_orientation != "none" or camera_orientations is not None:
+        merged = dict(eff_transforms) if isinstance(eff_transforms, dict) else {}
+        if image_orientation != "none":
+            merged["image_orientation"] = image_orientation
+        if camera_orientations is not None:
+            merged["camera_orientations"] = dict(camera_orientations)
+        eff_transforms = merged
+
     session_meta, ep_cache, ep_list, recipe_copy = session.export_inputs()
     exported = export_dataset_multiformat(
         source_root=session.root_path,
@@ -82,7 +93,7 @@ def export_dataset_op(
         min_frames=min_frames,
         skip_short=skip_short,
         val_ratio=val_ratio,
-        transforms=transforms,
+        transforms=eff_transforms,
     )
     return {"ok": True, "session_id": session.session_id, **exported}
 

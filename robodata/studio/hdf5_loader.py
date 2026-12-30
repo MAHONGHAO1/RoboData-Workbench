@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 import io
+import json
 from pathlib import Path
 import re
 import threading
@@ -174,6 +175,100 @@ def _scan_hdf5_group(group: Any, prefix: str = "") -> tuple[list[dict[str, Any]]
     return numeric, images
 
 
+_ROBOMIMIC_STATE_KEYS = (
+    "obs/robot0_joint_pos", "obs/robot0_eef_pos", "obs/joint_states", "obs/ee_states", "robot_states", "states",
+)
+_SCENE_PREFIX_RE = re.compile(r"^(?:[A-Z0-9]+_)*SCENE\d+_")
+_TRAILING_DEMO_RE = re.compile(r"_demo$", re.IGNORECASE)
+_TASK_EXT_RE = re.compile(r"\.(?:bddl|hdf5|h5)$", re.IGNORECASE)
+
+
+def _list_robomimic_demos(file_path: Path, h5py: Any, *, require_demo_prefix: bool) -> list[str]:
+    with h5py.File(file_path, "r") as hf:
+        if "data" not in hf or not isinstance(hf["data"], h5py.Group):
+            return []
+        data_grp = hf["data"]
+        demos = [
+            k for k in data_grp.keys()
+            if isinstance(data_grp[k], h5py.Group) and (not require_demo_prefix or k.lower().startswith("demo"))
+        ]
+    demos.sort(key=_natural_sort_key)
+    return demos
+
+
+def _decode_attr_text(val: Any) -> str:
+    if val is None:
+        return ""
+    if isinstance(val, (bytes, bytearray, memoryview, np.bytes_)):
+        return bytes(val).decode("utf-8", errors="ignore").strip()
+    if isinstance(val, np.ndarray):
+        if val.ndim == 0:
+            return _decode_attr_text(val.item())
+        return " ".join(p for p in (_decode_attr_text(x) for x in val.tolist()) if p).strip()
+    return str(val).strip()
+
+
+def _normalize_language_instruction(raw: Any) -> str:
+    if raw is None:
+        return ""
+    if isinstance(raw, (list, tuple)):
+        parts = [
+            bytes(x).decode("utf-8", errors="ignore")
+            if isinstance(x, (bytes, bytearray, memoryview, np.bytes_))
+            else str(x)
+            for x in raw if x is not None
+        ]
+        if not parts:
+            return ""
+        use_concat = len(parts) == 1 or all(len(p) <= 1 for p in parts) or any(p != p.strip() for p in parts)
+        text = "".join(parts) if use_concat else " ".join(parts)
+    else:
+        text = _decode_attr_text(raw)
+    return re.sub(r"\s+", " ", text.strip().strip('"').strip("'")).strip()
+
+
+def _clean_task_stem(raw_name: str) -> str:
+    base = re.split(r"[/\\]", raw_name.strip())[-1]
+    base = _TRAILING_DEMO_RE.sub("", _SCENE_PREFIX_RE.sub("", _TASK_EXT_RE.sub("", base)))
+    return re.sub(r"\s+", " ", base.replace("_", " ")).strip() or raw_name.strip()
+
+
+def _extract_hdf5_task_text(hf: Any, grp: Any, file_path: Path) -> str:
+    """Resolve task text from HDF5 task attrs, LIBERO problem_info JSON, BDDL name, or filename."""
+    data_grp = hf["data"] if ("data" in hf and hasattr(hf["data"], "attrs")) else None
+    attr_sources: list[Any] = []
+    for src in (grp, hf, data_grp):
+        if src is not None and hasattr(src, "attrs") and all(src is not prev for prev in attr_sources):
+            attr_sources.append(src)
+    for src in (grp, hf):
+        task_text = _decode_attr_text(src.attrs.get("task")) if (src is not None and hasattr(src, "attrs")) else ""
+        if task_text:
+            return task_text
+
+    bddl_from_info = ""
+    for src in attr_sources:
+        raw_info = _decode_attr_text(src.attrs.get("problem_info"))
+        if not raw_info:
+            continue
+        try:
+            info = json.loads(raw_info)
+        except (ValueError, TypeError):
+            continue
+        if isinstance(info, dict):
+            instr = _normalize_language_instruction(info.get("language_instruction"))
+            if instr:
+                return instr
+            bddl_from_info = bddl_from_info or _decode_attr_text(info.get("bddl_file_name"))
+
+    if bddl_from_info:
+        return _clean_task_stem(bddl_from_info)
+    for src in attr_sources:
+        bddl_attr = _decode_attr_text(src.attrs.get("bddl_file_name"))
+        if bddl_attr:
+            return _clean_task_stem(bddl_attr)
+    return _clean_task_stem(file_path.stem)
+
+
 def _discover_hdf5_episodes(root: Path) -> tuple[str, list[tuple[Path, str]]]:
     """Return (layout_kind, [(file_path, group_prefix), ...])."""
     h5py = _get_h5py()
@@ -184,32 +279,29 @@ def _discover_hdf5_episodes(root: Path) -> tuple[str, list[tuple[Path, str]]]:
             key=lambda p: _natural_sort_key(p.name),
         )
         if not files:
-            # Fallback: multi-frame HDF5 files placed inside direct subdirectories
             nested: list[Path] = []
             for sub in sorted(
                 [p for p in resolved.iterdir() if p.is_dir() and not p.name.startswith(".")],
                 key=lambda p: _natural_sort_key(p.name),
             ):
-                nested.extend(
-                    sorted(
-                        [p for p in sub.iterdir() if p.is_file() and p.suffix.lower() in {".hdf5", ".h5"}],
-                        key=lambda p: _natural_sort_key(p.name),
-                    )
-                )
+                nested.extend(sorted(
+                    [p for p in sub.iterdir() if p.is_file() and p.suffix.lower() in {".hdf5", ".h5"}],
+                    key=lambda p: _natural_sort_key(p.name),
+                ))
             files = nested
         if not files:
             raise ValueError(f"目录 {resolved.name} 中未找到 .hdf5/.h5 文件")
+        first_demos = _list_robomimic_demos(files[0], h5py, require_demo_prefix=True)
+        if first_demos:
+            entries = [(files[0], f"data/{d}") for d in first_demos]
+            for fp in files[1:]:
+                entries.extend((fp, f"data/{d}") for d in _list_robomimic_demos(fp, h5py, require_demo_prefix=True))
+            return "hdf5_robomimic_dir", entries
         return "hdf5_dir", [(p, "") for p in files]
 
-    # Single HDF5 file: check Robomimic /data/demo_* layout first
-    with h5py.File(resolved, "r") as hf:
-        if "data" in hf and isinstance(hf["data"], h5py.Group):
-            demos = sorted(
-                [k for k in hf["data"].keys() if isinstance(hf["data"][k], h5py.Group)],
-                key=_natural_sort_key,
-            )
-            if demos:
-                return "hdf5_robomimic", [(resolved, f"data/{d}") for d in demos]
+    demos = _list_robomimic_demos(resolved, h5py, require_demo_prefix=False)
+    if demos:
+        return "hdf5_robomimic", [(resolved, f"data/{d}") for d in demos]
     return "hdf5_single", [(resolved, "")]
 
 
@@ -276,21 +368,12 @@ def _probe_per_frame_hdf5(layout: str, groups: list[tuple[str, list[Path]]]) -> 
         default_fps, confident, preset = 30.0, False, "custom_per_frame_hdf5"
 
     return {
-        "format_kind": "hdf5",
-        "layout": layout,
-        "preset": preset,
-        "per_frame": True,
-        "episode_count": len(groups),
-        "total_frame_files": sum(len(fs) for _, fs in groups),
-        "confident": confident,
-        "numeric_candidates": numeric,
-        "image_candidates": images,
+        "format_kind": "hdf5", "layout": layout, "preset": preset, "per_frame": True,
+        "episode_count": len(groups), "total_frame_files": sum(len(fs) for _, fs in groups),
+        "confident": confident, "numeric_candidates": numeric, "image_candidates": images,
         "suggested_mapping": {
-            "state_key": state_key,
-            "action_key": action_key,
-            "camera_keys": _pick_default_camera_keys(img_keys),
-            "timestamp_key": timestamp_key,
-            "fps": default_fps,
+            "state_key": state_key, "action_key": action_key,
+            "camera_keys": _pick_default_camera_keys(img_keys), "timestamp_key": timestamp_key, "fps": default_fps,
         },
     }
 
@@ -313,9 +396,9 @@ def _probe_standard_hdf5(root: Path) -> dict[str, Any]:
 
     if "observations/qpos" in num_keys and "action" in num_keys:
         state_key, action_key, confident, preset = "observations/qpos", "action", True, "aloha_hdf5"
-    elif "actions" in num_keys and any(k in num_keys for k in ("obs/robot0_eef_pos", "obs/robot0_joint_pos", "states")):
+    elif "actions" in num_keys and any(k in num_keys for k in _ROBOMIMIC_STATE_KEYS):
         action_key = "actions"
-        state_key = next(c for c in ("obs/robot0_joint_pos", "obs/robot0_eef_pos", "states") if c in num_keys)
+        state_key = next(c for c in _ROBOMIMIC_STATE_KEYS if c in num_keys)
         confident, preset = True, "robomimic_hdf5"
     else:
         state_key, action_key, timestamp_key = _heuristic_hdf5_fields(
@@ -332,19 +415,12 @@ def _probe_standard_hdf5(root: Path) -> dict[str, Any]:
         )
 
     return {
-        "format_kind": "hdf5",
-        "layout": layout,
-        "preset": preset,
-        "episode_count": len(entries),
-        "confident": confident,
-        "numeric_candidates": numeric,
-        "image_candidates": images,
+        "format_kind": "hdf5", "layout": layout, "preset": preset,
+        "episode_count": len(entries), "confident": confident,
+        "numeric_candidates": numeric, "image_candidates": images,
         "suggested_mapping": {
-            "state_key": state_key,
-            "action_key": action_key,
-            "camera_keys": camera_keys,
-            "timestamp_key": timestamp_key,
-            "fps": 20.0 if preset == "robomimic_hdf5" else 30.0,
+            "state_key": state_key, "action_key": action_key, "camera_keys": camera_keys, "timestamp_key": timestamp_key,
+            "fps": 20.0 if (preset == "robomimic_hdf5" or layout in {"hdf5_robomimic", "hdf5_robomimic_dir"}) else 30.0,
         },
     }
 
@@ -457,23 +533,13 @@ def load_hdf5_dataset(
                         h, w = int(ds.shape[2]), int(ds.shape[3])
                 full_ds_path = f"{prefix}/{ckey}".lstrip("/") if prefix else ckey
                 providers[cname] = Hdf5FrameProvider(
-                    file_path,
-                    full_ds_path,
-                    compressed=compressed,
-                    frame_count=int(ds.shape[0]),
-                    width=w,
-                    height=h,
+                    file_path, full_ds_path, compressed=compressed, frame_count=int(ds.shape[0]), width=w, height=h,
                 )
                 cam_meta[cname] = {
-                    "width": w,
-                    "height": h,
-                    "fps": fps,
-                    "codec": "jpeg" if compressed else "raw_rgb",
-                    "missing": False,
+                    "width": w, "height": h, "fps": fps, "codec": "jpeg" if compressed else "raw_rgb", "missing": False,
                 }
 
-            task_attr = grp.attrs.get("task") or hf.attrs.get("task") or file_path.stem
-            task_text = task_attr.decode("utf-8", errors="ignore") if isinstance(task_attr, bytes) else str(task_attr)
+            task_text = _extract_hdf5_task_text(hf, grp, file_path)
 
         episodes_loaded.append({
             "episode_index": ep_idx,

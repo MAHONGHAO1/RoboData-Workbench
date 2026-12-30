@@ -18,6 +18,7 @@ from .lerobot_stats import _finite_float_or
 VALID_CROP_MODES = {"none", "center"}
 VALID_UNIT_CONVERTS = {"none", "deg2rad", "rad2deg"}
 VALID_ACTION_MODES = {"keep", "abs_to_delta", "delta_to_abs"}
+VALID_IMAGE_ORIENTATIONS = {"none", "rotate_180", "flip_h", "flip_v"}
 VALID_EXPORT_FORMATS = {"lerobot_v3", "lerobot_v21", "aloha_hdf5"}
 
 
@@ -30,7 +31,36 @@ def default_transform_spec() -> dict[str, Any]:
         "unit_convert": "none",
         "unit_dims": None,
         "action_mode": "keep",
+        "image_orientation": "none",
+        "camera_orientations": {},
     }
+
+
+def _parse_image_orientation(raw: Any, field: str = "image_orientation") -> str:
+    if raw is None or raw == "":
+        return "none"
+    if not isinstance(raw, str):
+        raise ValueError(f"{field} 必须是 none、rotate_180、flip_h 或 flip_v")
+    orient = raw.strip().lower()
+    if orient not in VALID_IMAGE_ORIENTATIONS:
+        raise ValueError(f"{field} 必须是 none、rotate_180、flip_h 或 flip_v")
+    return orient
+
+
+def _parse_camera_orientations(raw: Any, *, keep_none: bool = False) -> dict[str, str]:
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError("camera_orientations 必须是相机名到方向枚举的 JSON 对象")
+    normalized: dict[str, str] = {}
+    for k, v in raw.items():
+        cam_key = str(k).strip()
+        if not cam_key:
+            raise ValueError("camera_orientations 的相机键不能为空")
+        orient = _parse_image_orientation(v, field=f"camera_orientations[{cam_key}]")
+        if orient != "none" or keep_none:
+            normalized[cam_key] = orient
+    return normalized
 
 
 def _parse_optional_dim(raw: Any, name: str) -> int | None:
@@ -105,7 +135,45 @@ def normalize_transform_spec(raw: dict[str, Any] | None) -> dict[str, Any]:
     if action_mode not in VALID_ACTION_MODES:
         raise ValueError("action_mode 必须是 keep、abs_to_delta 或 delta_to_abs")
     spec["action_mode"] = action_mode
+
+    img_orient = _parse_image_orientation(raw.get("image_orientation"), field="image_orientation")
+    spec["image_orientation"] = img_orient
+    spec["camera_orientations"] = _parse_camera_orientations(
+        raw.get("camera_orientations"),
+        keep_none=(img_orient != "none"),
+    )
     return spec
+
+
+def resolve_camera_orientation(spec: dict[str, Any] | None, cam: str | None = None) -> str:
+    """Resolve effective image orientation for a camera (per-camera override > global default)."""
+    if not spec:
+        return "none"
+    cam_map = spec.get("camera_orientations")
+    if cam and isinstance(cam_map, dict):
+        if cam in cam_map:
+            return _parse_image_orientation(cam_map[cam], field=f"camera_orientations[{cam}]")
+        if "." in cam:
+            short_cam = cam.rsplit(".", 1)[-1]
+            if short_cam in cam_map:
+                return _parse_image_orientation(cam_map[short_cam], field=f"camera_orientations[{short_cam}]")
+    return _parse_image_orientation(spec.get("image_orientation"), field="image_orientation")
+
+
+def apply_image_orientation(rgb: np.ndarray, orientation: str) -> np.ndarray:
+    """Apply lossless pure-NumPy orientation transform, returning contiguous uint8 RGB."""
+    orient = _parse_image_orientation(orientation, field="orientation")
+    if orient == "none":
+        return rgb
+    if orient == "rotate_180":
+        out = rgb[::-1, ::-1]
+    elif orient == "flip_h":
+        out = rgb[:, ::-1]
+    elif orient == "flip_v":
+        out = rgb[::-1, :]
+    else:
+        return rgb
+    return np.ascontiguousarray(out, dtype=np.uint8)
 
 
 def has_video_transform(spec: dict[str, Any], src_fps: float) -> bool:
@@ -113,6 +181,13 @@ def has_video_transform(spec: dict[str, Any], src_fps: float) -> bool:
         return True
     tfps = spec.get("target_fps")
     if tfps is not None and abs(float(tfps) - float(src_fps)) > 1e-3:
+        return True
+    if str(spec.get("image_orientation") or "none").strip().lower() != "none":
+        return True
+    cam_orients = spec.get("camera_orientations")
+    if isinstance(cam_orients, dict) and any(
+        str(val or "none").strip().lower() != "none" for val in cam_orients.values()
+    ):
         return True
     return False
 
@@ -190,9 +265,14 @@ def transform_rgb_frame(
     rgb: np.ndarray,
     spec: dict[str, Any],
     *,
+    cam: str | None = None,
     force_dims: tuple[int, int] | None = None,
 ) -> np.ndarray:
-    """Resize and optionally center-crop an (H, W, 3) uint8 RGB frame safely."""
+    """Apply optional orientation, then resize and optionally center-crop an (H, W, 3) uint8 RGB frame safely."""
+    orient = resolve_camera_orientation(spec, cam=cam)
+    if orient != "none":
+        rgb = apply_image_orientation(rgb, orient)
+
     rw = spec.get("resize_width")
     rh = spec.get("resize_height")
     if rw and rh:
@@ -236,7 +316,7 @@ def _iter_provider_rgb_frames(
         raise RuntimeError(f"缺少相机 {cam} 的帧数据源")
     for rel_i in pick_idx.tolist():
         rgb = prov.get_rgb(int(t_in + rel_i))
-        yield transform_rgb_frame(rgb, spec, force_dims=target_dims)
+        yield transform_rgb_frame(rgb, spec, cam=cam, force_dims=target_dims)
 
 
 def _resolve_video_segment_bounds(cached: dict[str, Any], cam: str) -> tuple[Path, float, float | None]:
@@ -276,6 +356,7 @@ def _decode_video_targets(
     targets: list[int],
     src_fps: float,
     spec: dict[str, Any],
+    cam: str | None = None,
     target_dims: tuple[int, int] | None,
 ) -> Iterator[np.ndarray]:
     max_local = max(targets)
@@ -296,14 +377,14 @@ def _decode_video_targets(
         cur_rgb: np.ndarray | None = None
         while cursor < n_targets and targets[cursor] <= local_f:
             if cur_rgb is None:
-                cur_rgb = transform_rgb_frame(frame.to_ndarray(format="rgb24"), spec, force_dims=target_dims)
+                cur_rgb = transform_rgb_frame(frame.to_ndarray(format="rgb24"), spec, cam=cam, force_dims=target_dims)
             use_prev = last_rgb is not None and abs(targets[cursor] - last_local) < abs(local_f - targets[cursor])
             yield last_rgb if use_prev else cur_rgb
             cursor += 1
         if cursor >= n_targets:
             break
         if cur_rgb is None and local_f >= t_in:
-            cur_rgb = transform_rgb_frame(frame.to_ndarray(format="rgb24"), spec, force_dims=target_dims)
+            cur_rgb = transform_rgb_frame(frame.to_ndarray(format="rgb24"), spec, cam=cam, force_dims=target_dims)
         if cur_rgb is not None:
             last_rgb, last_local = cur_rgb, local_f
 
@@ -352,6 +433,7 @@ def iter_episode_rgb_frames(
             targets=targets,
             src_fps=src_fps,
             spec=spec,
+            cam=cam,
             target_dims=target_dims,
         )
 
