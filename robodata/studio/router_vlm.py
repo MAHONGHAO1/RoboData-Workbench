@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from ..errors import explain_error
 from .engine import get_studio_manager
 from .fs import is_remote_browse_allowed
+from .language_qc import vlm_check_task_conflict
 from .logging_utils import get_studio_logger
 from .metrics import effective_episode_score_and_grade
 from .visual_qc import evaluate_block_qa_gate
@@ -233,6 +234,52 @@ async def vlm_auto_segment_endpoint(session_id: str, request: VlmEpisodeRequest)
                 frame_jpegs=frames, frame_indices=indices, fallback_reason=fb_reason, fps=fps,
             )
             return {"episode_index": request.episode_index, "sampled_frames": indices, **res}
+
+    try:
+        return await asyncio.to_thread(_run)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=422, detail=explain_error(exc)) from exc
+
+
+@router_vlm.post("/sessions/{session_id}/vlm/task-conflict")
+async def vlm_task_conflict_endpoint(session_id: str, request: VlmEpisodeRequest):
+    manager = get_studio_manager()
+    try:
+        session = manager.get_session(session_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    vlm_ready = vlm_runtime_config()[0]
+    if vlm_ready and not is_remote_browse_allowed():
+        raise HTTPException(status_code=403, detail="远程监听模式下默认禁止触发服务端对外 VLM 推理")
+
+    with session._lock:
+        ep_sum = session.episodes.get(request.episode_index)
+        ep_data = session.episodes_cache.get(request.episode_index)
+        if ep_sum is None or ep_data is None:
+            raise HTTPException(status_code=404, detail=f"找不到轨迹 #{request.episode_index}")
+        task = str(
+            (session.recipe.get("task_overrides") or {}).get(str(request.episode_index))
+            or ep_sum.get("task")
+            or ""
+        )
+        session_meta = {
+            "root_path": str(session.root_path),
+            "fps": float(getattr(session, "fps", 30.0) or 30.0),
+            "cameras": list(session.cameras),
+            "media_kind": session.media_kind,
+        }
+        ep_copy = dict(ep_sum)
+        cached_copy = dict(ep_data)
+
+    def _run():
+        with _VLM_CONCURRENCY:
+            res = vlm_check_task_conflict(
+                session_meta, ep_copy, cached_copy, task=task, camera=request.camera,
+            )
+            return {"episode_index": request.episode_index, "task": task, **res}
 
     try:
         return await asyncio.to_thread(_run)

@@ -77,6 +77,9 @@ export interface StudioMetrics {
   visual_occlusion_frames?: number[];
   visual_sharpness_median?: number | null;
   deep_visual_scanned?: boolean;
+  mid_noop_count?: number;
+  mid_noop_ratio?: number;
+  mid_noop_spans?: Array<[number, number]>;
 }
 
 export interface SmoothConfig {
@@ -184,6 +187,7 @@ export interface StudioRecipe {
   spike_repairs?: Record<string, SpikeRepairEntry[]>;
   lag_shifts?: Record<string, number>;
   smooth_configs?: Record<string, SmoothConfig>;
+  prune_noops?: Record<string, boolean>;
 }
 
 export interface BeforeAfterSummary {

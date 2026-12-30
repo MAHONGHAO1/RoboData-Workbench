@@ -3,7 +3,19 @@ import { ChevronDown, ChevronRight, SlidersHorizontal } from 'lucide-react';
 import { Input } from '../../components/ui/input';
 import { cn } from '../../lib/utils';
 import { useI18n } from '../i18n';
-import type { ExportFormatOption, TransformSpec } from '../types';
+import type { ExportFormatOption, ImageOrientationOption, TransformSpec } from '../types';
+
+export function hasActiveTransformSpec(spec: TransformSpec): boolean {
+  return Boolean(
+    spec.target_fps != null ||
+      spec.resize_width != null ||
+      spec.resize_height != null ||
+      (spec.image_orientation && spec.image_orientation !== 'none') ||
+      (spec.camera_orientations && Object.values(spec.camera_orientations).some((v) => v && v !== 'none')) ||
+      (spec.unit_convert && spec.unit_convert !== 'none') ||
+      (spec.action_mode && spec.action_mode !== 'keep'),
+  );
+}
 
 interface TransformToolboxPanelProps {
   exportFormat: ExportFormatOption;
@@ -51,13 +63,7 @@ export function TransformToolboxPanel({
   const [open, setOpen] = useState(false);
   const validationError = validateTransformSpec(transforms, lang);
 
-  const hasActive = Boolean(
-    transforms.target_fps != null ||
-      transforms.resize_width != null ||
-      transforms.resize_height != null ||
-      (transforms.unit_convert && transforms.unit_convert !== 'none') ||
-      (transforms.action_mode && transforms.action_mode !== 'keep'),
-  );
+  const hasActive = hasActiveTransformSpec(transforms);
 
   return (
     <div className="space-y-2.5 text-xs">
@@ -99,7 +105,7 @@ export function TransformToolboxPanel({
         >
           <span className="inline-flex items-center gap-1.5">
             <SlidersHorizontal className="h-3.5 w-3.5 text-sky-500 dark:text-sky-400" />
-            <span>{t('后处理变换工具箱（降频 / 缩放 / 单位 / 增量动作）', 'Transform Toolbox (FPS / Resize / Units / Delta)')}</span>
+            <span>{t('后处理变换工具箱（降频 / 缩放 / 方向 / 单位 / 增量动作）', 'Transform Toolbox (FPS / Resize / Orientation / Units / Delta)')}</span>
             {hasActive && (
               <span className="rounded-full bg-sky-500/15 px-1.5 py-0.5 text-[10px] text-sky-600 dark:text-sky-300">
                 {t('已启用', 'Active')}
@@ -218,7 +224,7 @@ export function TransformToolboxPanel({
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <div className="space-y-1">
                 <label className="text-[11px] text-[var(--fg-muted)]">{t('关节角度单位换算', 'Joint Unit Conversion')}</label>
                 <select
@@ -245,6 +251,28 @@ export function TransformToolboxPanel({
                   <option value="keep">{t('保持原样', 'Keep Original')}</option>
                   <option value="abs_to_delta">{t('绝对动作 → 增量动作 (Delta)', 'Absolute → Delta')}</option>
                   <option value="delta_to_abs">{t('增量动作 → 绝对动作 (Abs)', 'Delta → Absolute')}</option>
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="transform-image-orientation" className="text-[11px] text-[var(--fg-muted)]">
+                  {t('图像方向矫正', 'Image Orientation')}
+                </label>
+                <select
+                  id="transform-image-orientation"
+                  aria-label={t('图像方向矫正', 'Image Orientation')}
+                  value={transforms.image_orientation || 'none'}
+                  onChange={(e) =>
+                    onTransformsChange({
+                      ...transforms,
+                      image_orientation: e.target.value as ImageOrientationOption,
+                    })
+                  }
+                  className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 text-xs"
+                >
+                  <option value="none">{t('保持原方向', 'None')}</option>
+                  <option value="rotate_180">{t('旋转 180° (LIBERO 矫正)', 'Rotate 180°')}</option>
+                  <option value="flip_h">{t('水平翻转 (Flip H)', 'Flip Horizontal')}</option>
+                  <option value="flip_v">{t('垂直翻转 (Flip V)', 'Flip Vertical')}</option>
                 </select>
               </div>
             </div>

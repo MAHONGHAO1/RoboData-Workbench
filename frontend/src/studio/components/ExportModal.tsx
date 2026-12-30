@@ -12,7 +12,7 @@ import type { AccelModeOption, ExportFormatOption, ExportProgressResponse, Expor
 import { DirectoryBrowserModal } from './DirectoryBrowserModal';
 import { ExportModalResultBox, ExportProgressBanner } from './ExportModalResultBox';
 import { copyTextToClipboard, triggerJsonDownload } from './RecipeHandoffPopover';
-import { TransformToolboxPanel, validateTransformSpec } from './TransformToolboxPanel';
+import { hasActiveTransformSpec, TransformToolboxPanel, validateTransformSpec } from './TransformToolboxPanel';
 
 interface ExportModalProps {
   open: boolean;
@@ -50,14 +50,9 @@ export function ExportModal({
   const [exportFormat, setExportFormat] = useState<ExportFormatOption>('lerobot_v3');
   const [transforms, setTransforms] = useState<TransformSpec>({ crop_mode: 'none', unit_convert: 'none', action_mode: 'keep' });
   const [mode, setMode] = useState<'logical' | 'physical'>(isFrameSource ? 'physical' : 'logical');
-  const hasActiveTransform = Boolean(
-    transforms.target_fps != null ||
-      transforms.resize_width != null ||
-      transforms.resize_height != null ||
-      (transforms.unit_convert && transforms.unit_convert !== 'none') ||
-      (transforms.action_mode && transforms.action_mode !== 'keep'),
-  );
-  const requiresPhysical = isFrameSource || exportFormat !== 'lerobot_v3' || hasActiveTransform;
+  const hasActiveTransform = hasActiveTransformSpec(transforms);
+  const pruneNoopsActive = Object.values(session.recipe.prune_noops || {}).some(Boolean);
+  const requiresPhysical = isFrameSource || exportFormat !== 'lerobot_v3' || hasActiveTransform || pruneNoopsActive;
   const [accelMode, setAccelMode] = useState<AccelModeOption>(() => globalSettings?.accel_mode || 'auto');
   const [subtaskMode, setSubtaskMode] = useState<'split_episodes' | 'dense_task_index'>('split_episodes');
   const [minFrames, setMinFrames] = useState(() => String(globalSettings?.default_min_frames ?? 16));
@@ -390,15 +385,7 @@ export function ExportModal({
             transforms={transforms}
             onTransformsChange={(next) => {
               setTransforms(next);
-              if (
-                next.target_fps != null ||
-                next.resize_width != null ||
-                next.resize_height != null ||
-                (next.unit_convert && next.unit_convert !== 'none') ||
-                (next.action_mode && next.action_mode !== 'keep')
-              ) {
-                setMode('physical');
-              }
+              if (hasActiveTransformSpec(next)) setMode('physical');
             }}
             sourceFps={session.fps}
           />

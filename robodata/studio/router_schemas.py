@@ -54,6 +54,7 @@ class CurationPatchRequest(BaseModel):
     spike_repairs: dict[str, list[SpikeRepairPayload] | None] | None = None
     lag_shifts: dict[str, int | None] | None = None
     smooth_configs: dict[str, SmoothConfigPayload | None] | None = None
+    prune_noops: dict[str, bool | None] | None = None
 
 
 class BatchActionRequest(BaseModel):
@@ -65,6 +66,9 @@ class BatchActionRequest(BaseModel):
         "repair_all_spikes",
         "adopt_lag_alignments",
         "smooth_high_jerk",
+        "adopt_noop_pruning",
+        "clear_noop_pruning",
+        "unify_task_phrasings",
         "apply_diversity_dedup",
         "apply_cohort_curation",
         "relabel_tasks",

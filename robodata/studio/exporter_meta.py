@@ -391,6 +391,101 @@ def write_v3_tables_and_reports(
     }
 
 
+def has_active_noop_pruning(
+    episodes_summary: list[dict[str, Any]],
+    recipe: dict[str, Any],
+) -> bool:
+    """Return True when any kept episode has opt-in `prune_noops` enabled."""
+    prune_map = recipe.get("prune_noops") or {}
+    if not prune_map:
+        return False
+    decisions = recipe.get("decisions") or {}
+    return any(
+        bool(prune_map.get(str(int(ep["episode_index"]))))
+        and decisions.get(str(int(ep["episode_index"]))) != "drop"
+        for ep in episodes_summary
+    )
+
+
+def resolve_session_feature_names(
+    session_meta: dict[str, Any],
+    info: dict[str, Any],
+) -> list[str] | None:
+    """Extract ordered feature channel names from session_meta or LeRobot info dict."""
+    raw_fnames = session_meta.get("feature_names")
+    if isinstance(raw_fnames, dict):
+        return list(raw_fnames.get("state") or raw_fnames.get("action") or []) or None
+    if isinstance(raw_fnames, (list, tuple)) and raw_fnames:
+        return [str(x) for x in raw_fnames]
+    from .session import _extract_feature_names
+
+    return _extract_feature_names(info) or None
+
+
+def _build_episode_candidates(
+    ep_idx: int,
+    t_in: int,
+    t_out: int,
+    base_task: str,
+    raw_segs: list[dict[str, Any]],
+    subtask_mode: str,
+) -> list[tuple[int, int, list[str], str]]:
+    clipped = [
+        {"start": max(t_in, s["start"]), "end": min(t_out, s["end"]), "task": s["task"]}
+        for s in raw_segs
+        if min(t_out, s["end"]) >= max(t_in, s["start"])
+    ]
+    if clipped and subtask_mode == "split_episodes":
+        return [
+            (seg["start"], seg["end"], [seg["task"]] * (seg["end"] - seg["start"] + 1), f"ep#{ep_idx}.seg{si}")
+            for si, seg in enumerate(clipped)
+        ]
+    if clipped:
+        c_in, c_out = clipped[0]["start"], clipped[-1]["end"]
+        frame_tasks = [clipped[0]["task"]] * (c_out - c_in + 1)
+        prev_task, prev_end = clipped[0]["task"], c_in - 1
+        for seg in clipped:
+            for gf in range(prev_end + 1, seg["start"]):
+                frame_tasks[gf - c_in] = prev_task
+            for f in range(seg["start"], seg["end"] + 1):
+                frame_tasks[f - c_in] = seg["task"]
+            prev_task, prev_end = seg["task"], seg["end"]
+        return [(c_in, c_out, frame_tasks, f"ep#{ep_idx}")]
+    return [(t_in, t_out, [base_task] * (t_out - t_in + 1), f"ep#{ep_idx}")]
+
+
+def _preflight_multiformat_plan(
+    kept_plan: list[tuple[int, int, int, np.ndarray, list[str], dict[str, Any]]],
+    episodes_data: dict[int, dict[str, Any]],
+    *,
+    cameras: list[str],
+    media_kind: str,
+) -> None:
+    exp_s_dim: int | None = None
+    exp_a_dim: int | None = None
+    for old_ep_idx, _t_in, t_out, _pick, _ft, _ep in kept_plan:
+        cached = episodes_data[old_ep_idx]
+        s_dim = int(cached["state"].shape[1]) if cached["state"].ndim == 2 else 0
+        a_dim = int(cached["action"].shape[1]) if cached["action"].ndim == 2 else 0
+        if exp_s_dim is None:
+            exp_s_dim, exp_a_dim = s_dim, a_dim
+        elif s_dim != exp_s_dim or a_dim != exp_a_dim:
+            raise ValueError(f"轨迹 #{old_ep_idx} 的状态/动作维度 ({s_dim}/{a_dim}) 与首条 ({exp_s_dim}/{exp_a_dim}) 不一致")
+        if media_kind == "frames":
+            provs = cached.get("frame_providers") or {}
+            for cam in cameras:
+                prov = provs.get(cam)
+                if prov is None or int(prov.frame_count) <= t_out:
+                    avail = int(prov.frame_count) if prov is not None else 0
+                    raise ValueError(f"轨迹 #{old_ep_idx} 相机 {cam} 可用帧数 ({avail}) 不足终点帧 {t_out}")
+        else:
+            cam_paths = cached.get("camera_paths") or {}
+            for cam in cameras:
+                vp = Path(cam_paths[cam]).resolve() if cam in cam_paths else None
+                if vp is None or not vp.is_file():
+                    raise ValueError(f"轨迹 #{old_ep_idx} 缺少相机 {cam} 视频文件，请先剔除该坏片")
+
+
 def cleanup_failed_export_dir(target: Path, *, created_target: bool) -> None:
     if created_target and target.exists():
         shutil.rmtree(target, ignore_errors=True)

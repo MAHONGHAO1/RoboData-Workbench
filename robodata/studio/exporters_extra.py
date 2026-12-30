@@ -34,9 +34,16 @@ from .exporter_aloha import (
     write_multiformat_v21_metadata,
     write_multiformat_v3_metadata,
 )
+from .exporter_meta import (
+    _build_episode_candidates,
+    _preflight_multiformat_plan,
+    has_active_noop_pruning,
+    resolve_session_feature_names,
+)
 from .fs import normalize_user_path
 from .lerobot_stats import compute_splits_dict
 from .logging_utils import get_studio_logger
+from .noop_filter import build_segment_pick_indices, detect_mid_noop_mask
 from .settings import effective_video_preset, load_settings, normalize_accel_mode, write_export_html_report
 from .signal_remedies import apply_all_signal_remedies
 from .transforms import (
@@ -44,75 +51,10 @@ from .transforms import (
     build_hf_upload_command,
     has_any_transform,
     normalize_transform_spec,
-    resample_indices,
     transform_tabular_arrays,
 )
 
 logger = get_studio_logger(__name__)
-
-
-def _build_episode_candidates(
-    ep_idx: int,
-    t_in: int,
-    t_out: int,
-    base_task: str,
-    raw_segs: list[dict[str, Any]],
-    subtask_mode: str,
-) -> list[tuple[int, int, list[str], str]]:
-    clipped = [
-        {"start": max(t_in, s["start"]), "end": min(t_out, s["end"]), "task": s["task"]}
-        for s in raw_segs
-        if min(t_out, s["end"]) >= max(t_in, s["start"])
-    ]
-    if clipped and subtask_mode == "split_episodes":
-        return [
-            (seg["start"], seg["end"], [seg["task"]] * (seg["end"] - seg["start"] + 1), f"ep#{ep_idx}.seg{si}")
-            for si, seg in enumerate(clipped)
-        ]
-    if clipped:
-        c_in, c_out = clipped[0]["start"], clipped[-1]["end"]
-        frame_tasks = [clipped[0]["task"]] * (c_out - c_in + 1)
-        prev_task, prev_end = clipped[0]["task"], c_in - 1
-        for seg in clipped:
-            for gf in range(prev_end + 1, seg["start"]):
-                frame_tasks[gf - c_in] = prev_task
-            for f in range(seg["start"], seg["end"] + 1):
-                frame_tasks[f - c_in] = seg["task"]
-            prev_task, prev_end = seg["task"], seg["end"]
-        return [(c_in, c_out, frame_tasks, f"ep#{ep_idx}")]
-    return [(t_in, t_out, [base_task] * (t_out - t_in + 1), f"ep#{ep_idx}")]
-
-
-def _preflight_multiformat_plan(
-    kept_plan: list[tuple[int, int, int, np.ndarray, list[str], dict[str, Any]]],
-    episodes_data: dict[int, dict[str, Any]],
-    *,
-    cameras: list[str],
-    media_kind: str,
-) -> None:
-    exp_s_dim: int | None = None
-    exp_a_dim: int | None = None
-    for old_ep_idx, _t_in, t_out, _pick, _ft, _ep in kept_plan:
-        cached = episodes_data[old_ep_idx]
-        s_dim = int(cached["state"].shape[1]) if cached["state"].ndim == 2 else 0
-        a_dim = int(cached["action"].shape[1]) if cached["action"].ndim == 2 else 0
-        if exp_s_dim is None:
-            exp_s_dim, exp_a_dim = s_dim, a_dim
-        elif s_dim != exp_s_dim or a_dim != exp_a_dim:
-            raise ValueError(f"轨迹 #{old_ep_idx} 的状态/动作维度 ({s_dim}/{a_dim}) 与首条 ({exp_s_dim}/{exp_a_dim}) 不一致")
-        if media_kind == "frames":
-            provs = cached.get("frame_providers") or {}
-            for cam in cameras:
-                prov = provs.get(cam)
-                if prov is None or int(prov.frame_count) <= t_out:
-                    avail = int(prov.frame_count) if prov is not None else 0
-                    raise ValueError(f"轨迹 #{old_ep_idx} 相机 {cam} 可用帧数 ({avail}) 不足终点帧 {t_out}")
-        else:
-            cam_paths = cached.get("camera_paths") or {}
-            for cam in cameras:
-                vp = Path(cam_paths[cam]).resolve() if cam in cam_paths else None
-                if vp is None or not vp.is_file():
-                    raise ValueError(f"轨迹 #{old_ep_idx} 缺少相机 {cam} 视频文件，请先剔除该坏片")
 
 
 def _plan_kept_segments(
@@ -127,29 +69,60 @@ def _plan_kept_segments(
     skip_short: bool,
     cameras: list[str],
     media_kind: str,
-) -> tuple[list[tuple[int, int, int, np.ndarray, list[str], dict[str, Any]]], list[str]]:
-    decisions = recipe.get("decisions", {})
-    trims = recipe.get("trims", {})
-    task_overrides = recipe.get("task_overrides", {})
-    segments_map = recipe.get("segments", {})
+    feature_names: list[str] | None = None,
+) -> tuple[
+    list[tuple[int, int, int, np.ndarray, list[str], dict[str, Any]]],
+    list[str],
+    dict[int, tuple[np.ndarray, np.ndarray]],
+    list[bool],
+]:
+    decisions = recipe.get("decisions") or {}
+    trims = recipe.get("trims") or {}
+    task_overrides = recipe.get("task_overrides") or {}
+    segments_map = recipe.get("segments") or {}
+    spike_repairs_map = recipe.get("spike_repairs") or {}
+    lag_shifts_map = recipe.get("lag_shifts") or {}
+    smooth_configs_map = recipe.get("smooth_configs") or {}
+    prune_noops_map = recipe.get("prune_noops") or {}
     kept_plan: list[tuple[int, int, int, np.ndarray, list[str], dict[str, Any]]] = []
     skipped_short: list[str] = []
+    remedied_map: dict[int, tuple[np.ndarray, np.ndarray]] = {}
+    pruned_flags: list[bool] = []
 
     for ep in sorted(episodes_summary, key=lambda item: int(item["episode_index"])):
         ep_idx = int(ep["episode_index"])
-        if decisions.get(str(ep_idx)) == "drop":
+        ep_key = str(ep_idx)
+        if decisions.get(ep_key) == "drop":
             continue
         cached = episodes_data[ep_idx]
         n = int(ep.get("row_count") or len(cached.get("timestamps") or ()))
         if n <= 0:
             continue
-        trim = trims.get(str(ep_idx))
+        # Step (a): run signal remedies on continuous arrays BEFORE no-op mask / picking
+        st_rem, ac_rem, _ = apply_all_signal_remedies(
+            cached["state"], cached["action"],
+            spike_repairs=spike_repairs_map.get(ep_key),
+            lag_shift=int(lag_shifts_map.get(ep_key) or 0),
+            smooth_config=smooth_configs_map.get(ep_key),
+            feature_names=feature_names,
+        )
+        remedied_map[ep_idx] = (st_rem, ac_rem)
+        trim = trims.get(ep_key)
         t_in = max(0, min(n - 1, int(trim[0]))) if isinstance(trim, list) and len(trim) == 2 else 0
         t_out = max(t_in, min(n - 1, int(trim[1]))) if isinstance(trim, list) and len(trim) == 2 else n - 1
-        base_task = str(task_overrides.get(str(ep_idx)) or cached.get("task") or ep.get("task") or "robot demonstration").strip()
-        raw_segs = normalize_segments(segments_map.get(str(ep_idx)), n, default_task=base_task)
+        # Step (b): compute keep_mask_full on remedied arrays with exact active trim
+        keep_mask_full: np.ndarray | None = None
+        if bool(prune_noops_map.get(ep_key)):
+            keep_mask_full = detect_mid_noop_mask(
+                st_rem, ac_rem, ep_meta=ep, feature_names=feature_names, fps=src_fps, trim=[t_in, t_out],
+            )["keep_mask"]
+        base_task = str(task_overrides.get(ep_key) or cached.get("task") or ep.get("task") or "robot demonstration").strip()
+        raw_segs = normalize_segments(segments_map.get(ep_key), n, default_task=base_task)
         for c_in, c_out, f_tasks, label in _build_episode_candidates(ep_idx, t_in, t_out, base_task, raw_segs, subtask_mode):
-            pick = resample_indices(c_out - c_in + 1, src_fps, target_fps)
+            # Step (c): compose no-op pruning + target_fps deterministically
+            pick = build_segment_pick_indices(
+                c_in, c_out, keep_mask_full=keep_mask_full, src_fps=src_fps, target_fps=target_fps,
+            )
             out_len = int(pick.size)
             if out_len < min_frames:
                 if skip_short:
@@ -158,12 +131,14 @@ def _plan_kept_segments(
                 raise ValueError(
                     f"轨迹 {label} 重采样/裁剪后仅剩 {out_len} 帧，低于最短帧数阈值 min_frames={min_frames}；请开启「跳过过短」或降低阈值"
                 )
+            pruned_seg = bool(keep_mask_full is not None and int(np.count_nonzero(~keep_mask_full[c_in : c_out + 1])) > 0)
             kept_plan.append((ep_idx, c_in, c_out, pick, f_tasks, ep))
+            pruned_flags.append(pruned_seg)
 
     if not kept_plan:
         raise ValueError("所有轨迹均已被剔除或短于最短帧数阈值，无法导出空数据集")
     _preflight_multiformat_plan(kept_plan, episodes_data, cameras=cameras, media_kind=media_kind)
-    return kept_plan, skipped_short
+    return kept_plan, skipped_short, remedied_map, pruned_flags
 
 
 def _validate_multiformat_params(
@@ -314,6 +289,26 @@ def _close_v3_containers(
     v3_containers.clear()
 
 
+def _transform_segment_tabular(
+    st_slice: np.ndarray,
+    ac_slice: np.ndarray,
+    spec: dict[str, Any],
+    *,
+    pick: np.ndarray,
+    is_pruned: bool,
+) -> tuple[np.ndarray, np.ndarray]:
+    # Step (d): when abs_to_delta combines with prune_noops, compute continuous deltas BEFORE picking so splice points have zero fake jump
+    if is_pruned and spec.get("action_mode") == "abs_to_delta" and ac_slice.shape[0] > 0:
+        ac_cont = np.array(ac_slice, dtype=np.float64, copy=True)
+        delta_full = np.zeros_like(ac_cont)
+        if ac_cont.shape[0] > 1:
+            delta_full[1:] = ac_cont[1:] - ac_cont[:-1]
+        return transform_tabular_arrays(
+            st_slice, delta_full, {**spec, "action_mode": "keep"}, pick_indices=pick,
+        )
+    return transform_tabular_arrays(st_slice, ac_slice, spec, pick_indices=pick)
+
+
 def _prepare_multiformat_episodes(
     *,
     kept_plan: list[tuple[int, int, int, np.ndarray, list[str], dict[str, Any]]],
@@ -322,6 +317,8 @@ def _prepare_multiformat_episodes(
     lag_shifts_map: dict[str, Any] | None = None,
     smooth_configs_map: dict[str, Any] | None = None,
     feature_names: list[str] | None = None,
+    remedied_map: dict[int, tuple[np.ndarray, np.ndarray]] | None = None,
+    pruned_flags: list[bool] | None = None,
     spec: dict[str, Any],
     export_fps: float,
     fmt: str,
@@ -335,18 +332,23 @@ def _prepare_multiformat_episodes(
     smooths = smooth_configs_map or {}
 
     for new_ep_idx, (old_ep_idx, t_in, t_out, pick, frame_tasks, _ep_sum) in enumerate(kept_plan):
-        cached = episodes_data[old_ep_idx]
-        ep_key = str(old_ep_idx)
-        st_raw, ac_raw, _ = apply_all_signal_remedies(
-            cached["state"],
-            cached["action"],
-            spike_repairs=spike_repairs_map.get(ep_key),
-            lag_shift=int(lags.get(ep_key) or 0),
-            smooth_config=smooths.get(ep_key),
-            feature_names=feature_names,
-        )
+        if remedied_map is not None and old_ep_idx in remedied_map:
+            st_raw, ac_raw = remedied_map[old_ep_idx]
+        else:
+            cached = episodes_data[old_ep_idx]
+            ep_key = str(old_ep_idx)
+            st_raw, ac_raw, _ = apply_all_signal_remedies(
+                cached["state"], cached["action"],
+                spike_repairs=spike_repairs_map.get(ep_key),
+                lag_shift=int(lags.get(ep_key) or 0),
+                smooth_config=smooths.get(ep_key),
+                feature_names=feature_names,
+            )
         out_len = int(pick.size)
-        st_seg, ac_seg = transform_tabular_arrays(st_raw[t_in : t_out + 1], ac_raw[t_in : t_out + 1], spec, pick_indices=pick)
+        is_pruned = bool(pruned_flags[new_ep_idx]) if (pruned_flags and new_ep_idx < len(pruned_flags)) else False
+        st_seg, ac_seg = _transform_segment_tabular(
+            st_raw[t_in : t_out + 1], ac_raw[t_in : t_out + 1], spec, pick=pick, is_pruned=is_pruned,
+        )
         state_dim, action_dim = int(st_seg.shape[1]), int(ac_seg.shape[1])
         ep_task_arr, ep_unique_tasks = _map_picked_tasks([frame_tasks[int(i)] for i in pick.tolist()], tasks_list, task_to_idx)
         ep_rel_ts = np.round(np.arange(out_len, dtype=np.float64) / export_fps, 6).astype(np.float32)
@@ -399,7 +401,8 @@ def export_dataset_multiformat(
     target = normalize_user_path(output_dir)
     hf_cmd = build_hf_upload_command(target, saved_cfg.get("hf_endpoint", ""))
 
-    if fmt == "lerobot_v3" and not has_any_transform(spec, src_fps):
+    has_prune = has_active_noop_pruning(episodes_summary, recipe)
+    if fmt == "lerobot_v3" and not has_any_transform(spec, src_fps) and not has_prune:
         res = export_clean_lerobot_v3(
             session_meta, episodes_data, episodes_summary, recipe,
             output_dir=target, mode=mode, subtask_mode=subtask_mode,
@@ -415,10 +418,12 @@ def export_dataset_multiformat(
     info = session_meta.get("info") or {}
     cameras: list[str] = list(session_meta.get("cameras") or [])
     media_kind = str(session_meta.get("media_kind") or "video")
-    kept_plan, skipped_short = _plan_kept_segments(
+    feat_names = resolve_session_feature_names(session_meta, info)
+    kept_plan, skipped_short, remedied_map, pruned_flags = _plan_kept_segments(
         episodes_summary=episodes_summary, episodes_data=episodes_data, recipe=recipe,
         src_fps=src_fps, target_fps=spec.get("target_fps"), subtask_mode=subtask_mode,
         min_frames=eff_min_frames, skip_short=skip_short, cameras=cameras, media_kind=media_kind,
+        feature_names=feat_names,
     )
 
     export_fps = float(spec["target_fps"]) if spec.get("target_fps") else float(max(1, int(round(src_fps))))
@@ -479,21 +484,12 @@ def export_dataset_multiformat(
     arrays: dict[str, list[np.ndarray]] = {k: [] for k in ("ep", "frame", "index", "ts", "task", "state", "action")}
     v21_ep_stats: list[dict[str, Any]] = []
     cam_slug_map = unique_cam_names(cameras)
-    raw_fnames = session_meta.get("feature_names")
-    if isinstance(raw_fnames, dict):
-        feat_names = list(raw_fnames.get("state") or raw_fnames.get("action") or []) or None
-    elif isinstance(raw_fnames, (list, tuple)) and raw_fnames:
-        feat_names = [str(x) for x in raw_fnames]
-    else:
-        from .session import _extract_feature_names
-
-        feat_names = _extract_feature_names(info) or None
     prepared, tasks_list, state_dim, action_dim, global_frame = _prepare_multiformat_episodes(
         kept_plan=kept_plan, episodes_data=episodes_data,
         spike_repairs_map=recipe.get("spike_repairs", {}),
         lag_shifts_map=recipe.get("lag_shifts", {}),
         smooth_configs_map=recipe.get("smooth_configs", {}),
-        feature_names=feat_names,
+        feature_names=feat_names, remedied_map=remedied_map, pruned_flags=pruned_flags,
         spec=spec, export_fps=export_fps, fmt=fmt,
     )
     new_episode_rows = [item["ep_row"] for item in prepared]

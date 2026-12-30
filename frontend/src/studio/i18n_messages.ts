@@ -137,6 +137,11 @@ const TEXT_PATTERNS: Array<[RegExp, (...args: string[]) => string]> = [
   [/.*(?:远程|非本机).*(?:目录浏览|浏览已禁用|已关闭|禁止).*$/, () => 'Server filesystem access and disk export are disabled on remote hosts (pass --allow-remote-browse on trusted LANs)'],
   [/.*会话(?:不存在|已过期|已失效).*$/, () => 'Session not found or expired; please reopen the dataset'],
   [/.*未识别到受?支持的数据集.*$/, () => 'No supported robotics dataset format found at this path'],
+  [/^VLM 未配置，已跳过图文语义冲突检查$/, () => 'VLM is not configured; task-video semantic conflict check was skipped'],
+  [/^未能解码视频关键帧，已跳过图文语义冲突检查$/, () => 'Unable to decode video keyframes; task-video semantic conflict check was skipped'],
+  [/^关键帧图片损坏，已跳过图文语义冲突检查$/, () => 'Keyframes were corrupted; task-video semantic conflict check was skipped'],
+  [/^VLM 检测到画面动作与任务指令冲突$/, () => 'VLM detected a semantic conflict between video frames and the task instruction'],
+  [/^VLM 确认画面动作与任务指令一致$/, () => 'VLM confirmed video frames match the declared task instruction'],
 ];
 
 export function translateBackendText(text: string, lang: StudioLang): string {
@@ -278,6 +283,19 @@ export function translateIssueMessage(issue: StudioIssue, lang: StudioLang): str
         ? `Custom team rule bound violated on channel "${ch}"${fSuffix}`
         : `Episode violated active custom team QC rules${fSuffix}`;
     }
+    case 'mid_noop_frames': {
+      const cnt = numOr(ev.dropped_count);
+      const ratio = numOr(ev.mid_noop_ratio);
+      return cnt != null && ratio != null
+        ? `Mid-episode no-op pause (${cnt} frames, ${(ratio * 100).toFixed(1)}%)`
+        : 'Mid-episode no-op pause frames detected';
+    }
+    case 'task_missing_or_placeholder':
+      return 'Task instruction is missing or uses a generic placeholder';
+    case 'task_phrasing_inconsistent':
+      return 'Inconsistent task phrasings detected across episodes';
+    case 'task_distribution_imbalance':
+      return 'Severe multi-task sample distribution imbalance';
     default:
       return `${getPlainRuleLabel(issue.rule, undefined, 'en')}${fSuffix}`;
   }

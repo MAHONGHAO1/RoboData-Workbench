@@ -452,6 +452,7 @@ def patch_curation(session_id: str, request: CurationPatchRequest):
             spike_repairs=repairs_dict,
             lag_shifts=request.lag_shifts,
             smooth_configs=smooth_dict,
+            prune_noops=request.prune_noops,
         ))
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

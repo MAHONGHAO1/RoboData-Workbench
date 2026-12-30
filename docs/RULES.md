@@ -3,7 +3,7 @@
 这份表是质检引擎实际执行的判据，不是口头建议。每条明确写清楚判什么、默认阈值是多少、不通过时报告里怎么记录。
 规则版本 `RULE_VERSION = 2.7.0`（共 **23 项内置单条质检规则** + **零代码声明式自定义厂规 `custom_team_rule`** + **第 3 层运动学成败初筛** + **第 4 层数据集级训练毒性诊断**）。阈值或判据语义变更会同步升级 `RULE_VERSION`，旧报告带各自版本号留档。
 
-判据实现同源位置：`robodata/quality.py`、`robodata/studio/metrics.py`、`robodata/studio/visual_qc.py`、`robodata/studio/custom_rules.py`、`robodata/studio/outcome_triage.py` 与 `robodata/studio/dataset_toxicity.py`。`v2.4.0` 起 CLI `robodata check` 与 Studio 工作台共享同一套多格式规则引擎（覆盖 LeRobot v2.0/v2.1/v3.0、HDF5、ROS 2 `.mcap`、ROS 1 `.bag`、RLDS `.tfrecord`）。
+判据实现同源位置：`robodata/quality.py`、`robodata/studio/metrics.py`、`robodata/studio/visual_qc.py`、`robodata/studio/custom_rules.py`、`robodata/studio/outcome_triage.py`、`robodata/studio/dataset_toxicity.py`、`robodata/studio/noop_filter.py` 与 `robodata/studio/language_qc.py`。`v2.4.0` 起 CLI `robodata check` 与 Studio 工作台共享同一套多格式规则引擎（覆盖 LeRobot v2.0/v2.1/v3.0、HDF5、ROS 2 `.mcap`、ROS 1 `.bag`、RLDS `.tfrecord`）。
 
 ---
 
@@ -109,6 +109,12 @@
 ### `joint_limit_saturation` 关节限位饱和或超速
 判据：零配置下自动检测“边界削波贴平 + 动作指令继续向外推 `>=10%` 极差”；在设置中选择内置机型预设（`so101 / aloha_vx300s / piper / franka_panda`）或自定义机型规格后，额外核验软限位余量（`<=2%`）与最大角速度包络。
 
+### `mid_noop_frames` 段中静止空操作帧
+判据：仅检查有效裁剪区间 `(trim_in, trim_out)` 内部的连续静止帧（首尾死区仍归属 `head_tail_idle`，起止锚点帧始终保留，实现位于 `robodata/studio/noop_filter.py`）。按动作空间自动分流：
+- **Delta 末端空间**（如 LIBERO / Bridge / RLDS 7D）：非夹爪运动通道 `max(|action|) < 1e-4`（`delta_eps`）且夹爪动作未变化（严格保留夹爪开合过渡帧）；
+- **绝对位置空间**（如 SO-101 / ALOHA）：相邻状态与动作步长均 `< 0.5%` 通道极差（`abs_rel_eps = 0.005`）、夹爪未变化，且跨段拼接漂移校验 `<= 2%` 通道极差（`max_splice_drift_rel = 0.02`），防止拼接引入虚假跳变。
+- 仅聚合成连续 `>= 2` 帧（`min_run = 2`）的空操作段；段中空帧占比 `>= 12%` 时报 `warning`，`3% <= 占比 < 12%` 时报 `info`（零健康分扣分），`< 3%` 不告警；导出时支持无损裁剪（`prune_noops`）并与 `target_fps` 重采样组合。
+
 ---
 
 ## 四、Studio 视觉感知可用性检查（4 条，纯 NumPy 4×4 Block-QA，零 OpenCV）
@@ -165,6 +171,13 @@
   - **状态–动作多模态冲突（`action_conflicts`）**：检测同任务相近阶段与物理状态下方向相反的动作指令，预防 BC / ACT 策略学习平均动作撞障；
   - **8×8 工作空间 2D 覆盖热力图（`workspace_coverage`）**：支持命名末端 XY 通道或自动 SVD-PCA 主平面投影，输出网格覆盖率、空间香农熵与热点集中度；
   - **多样性引导去重（`diversity_selection`）**：在近似重复轨迹簇内优先保留高健康分代表样本。
+
+### 语言指令质量检查（`language_qc.py`，纯离线零 API + 可选 VLM 语义冲突复核）
+
+- **`task_missing_or_placeholder`（`warning`）**：拦截空白、纯数字或通用占位符任务指令（`robot demonstration`、`default`、`task`、`untitled`、`demo`、`unknown`、`none`、`null`、`test`、`n/a`、`无`、`未命名`、`默认任务`）；对真实任务描述（如 `PushT`、`Transfer cube`、`pick up the red block`）零误报。
+- **`task_phrasing_inconsistent`（`warning`）**：仅在数据集有效唯一任务数 `>= 2` 时启用（单任务数据集严格零误报）；经小写化、去标点、去英文冠词（`a`/`an`/`the`）及中文空格归一聚类同义变体，以最高频拼写（平局取更长且字典序确定）作为规范名称，生成 `suggested_overrides` 支持一键统一。
+- **`task_distribution_imbalance`（`info`，零健康分扣分）**：仅在多任务且有效轨迹总数 `>= 20` 时触发，当最少任务条数 `== 1` 或最多/最少任务条数比 `>= 10.0` 时提示分布极度偏科；不扣减健康分，不干扰单任务数据集。
+- **可选 VLM 图文语义冲突复核（`vlm_check_task_conflict`）**：仅在显式配置并启用 VLM 时按需执行，抽取 1×3 干净关键帧拼图（`k=3`）核验视频动作与声明任务是否矛盾；未配置 VLM 时静默返回 `offline_skipped`，零外部依赖。
 
 ---
 

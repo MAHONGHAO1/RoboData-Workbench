@@ -122,7 +122,8 @@ def _register_core_tools(mcp: Any, manager: StudioManager, ro: Any, mut: Any) ->
         name="edit_recipe",
         description=(
             "Apply non-destructive curation edits (keep/drop decisions, trims, task overrides, "
-            "spike repairs, lag shifts, adaptive smoothing, batch_action, or sidecar save/import)."
+            "spike repairs, lag shifts, adaptive smoothing, batch_action incl. adopt_noop_pruning / "
+            "clear_noop_pruning / unify_task_phrasings, or sidecar save/import)."
         ),
         annotations=mut,
     )
@@ -268,6 +269,8 @@ def _register_advanced_tools(
         skip_short: bool = True,
         val_ratio: float = 0.0,
         transforms: dict[str, Any] | None = None,
+        image_orientation: Literal["none", "rotate_180", "flip_h", "flip_v"] = "none",
+        camera_orientations: dict[str, Literal["none", "rotate_180", "flip_h", "flip_v"]] | None = None,
         confirm: bool = False,
     ) -> dict[str, Any]:
         return export_dataset_op(
@@ -282,6 +285,8 @@ def _register_advanced_tools(
             skip_short=skip_short,
             val_ratio=val_ratio,
             transforms=transforms,
+            image_orientation=image_orientation,
+            camera_orientations=camera_orientations,
             confirm=confirm,
             manager=manager,
         )

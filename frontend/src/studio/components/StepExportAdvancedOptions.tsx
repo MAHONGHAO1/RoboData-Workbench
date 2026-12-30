@@ -1,4 +1,4 @@
-import { Check, ChevronDown, ChevronRight, Copy, HardDrive, Zap } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Copy, HardDrive, Loader2, Scissors, Zap } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { cn } from '../../lib/utils';
@@ -33,6 +33,11 @@ interface StepExportAdvancedOptionsProps {
   lerobotEditCommand: string;
   copiedCli: boolean;
   onCopyCli: () => void;
+  pruneNoopsEnabled?: boolean;
+  midNoopEpisodesCount?: number;
+  midNoopFramesCount?: number;
+  busyNoopAction?: boolean;
+  onTogglePruneNoops?: (enable: boolean) => Promise<void> | void;
 }
 
 export function StepExportAdvancedOptions({
@@ -61,6 +66,11 @@ export function StepExportAdvancedOptions({
   lerobotEditCommand,
   copiedCli,
   onCopyCli,
+  pruneNoopsEnabled = false,
+  midNoopEpisodesCount = 0,
+  midNoopFramesCount = 0,
+  busyNoopAction = false,
+  onTogglePruneNoops,
 }: StepExportAdvancedOptionsProps) {
   const { lang, t } = useI18n();
 
@@ -116,6 +126,52 @@ export function StepExportAdvancedOptions({
             onTransformsChange={onTransformsChange}
             sourceFps={sourceFps}
           />
+
+          {onTogglePruneNoops && (
+            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-2.5 space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="inline-flex flex-wrap items-center gap-1.5">
+                  <Scissors className="h-3.5 w-3.5 text-sky-500 dark:text-sky-400 shrink-0" />
+                  <span className="font-medium text-[11px] text-[var(--fg-primary)]">
+                    {t('中段空操作帧剔除（可选）', 'Mid-Episode No-Op Pruning (Opt-in)')}
+                  </span>
+                  {pruneNoopsEnabled ? (
+                    <span className="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
+                      {t('已启用', 'Enabled')}
+                    </span>
+                  ) : midNoopEpisodesCount > 0 ? (
+                    <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] text-[var(--warn)]">
+                      {t(`${midNoopEpisodesCount} 条 / ${midNoopFramesCount} 帧`, `${midNoopEpisodesCount} eps / ${midNoopFramesCount}f`)}
+                    </span>
+                  ) : (
+                    <span className="rounded-full bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[10px] text-[var(--fg-muted)]">
+                      {t('未检出停顿帧', 'None detected')}
+                    </span>
+                  )}
+                </div>
+                <Button
+                  type="button"
+                  variant={pruneNoopsEnabled ? 'secondary' : 'outline'}
+                  size="xs"
+                  disabled={busyNoopAction || (!pruneNoopsEnabled && midNoopEpisodesCount === 0)}
+                  onClick={() => void onTogglePruneNoops(!pruneNoopsEnabled)}
+                >
+                  {busyNoopAction && <Loader2 className="h-3 w-3 animate-spin" />}
+                  <span>
+                    {pruneNoopsEnabled
+                      ? t('关闭空操作剔除', 'Clear No-Op Pruning')
+                      : t('启用中段空操作剔除', 'Enable No-Op Pruning')}
+                  </span>
+                </Button>
+              </div>
+              <p className="text-[11px] leading-relaxed text-[var(--fg-muted)]">
+                {t(
+                  '默认不包含在一键自动清洗中；启用后将自动切换为物理重编码导出，剔除轨迹中段静止空操作帧并重建单调时间戳。',
+                  'Excluded from default 1-click Auto-Clean. Enabling switches export to physical re-encoding to strip mid-episode no-op pauses and rebuild monotonic timestamps.',
+                )}
+              </p>
+            </div>
+          )}
 
           {(requiresPhysical || mode === 'physical') && (
             <div className="space-y-1.5">

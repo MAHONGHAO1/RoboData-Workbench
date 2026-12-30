@@ -12,6 +12,7 @@ from .curation import (
     normalize_spike_repairs,
     save_recipe,
 )
+from .language_qc import analyze_dataset_language_quality
 from .metrics import effective_episode_score_and_grade, episode_min_stream_frames
 from .session import StudioSession, _sort_episodes_bad_first
 from .signal_remedies import normalize_smooth_entry
@@ -155,6 +156,21 @@ def _apply_smooth_configs_patch(
             cur_smooth.pop(str(ep_str), None)
 
 
+def _apply_prune_noops_patch(
+    episodes: dict[int, dict[str, Any]],
+    cur_prune: dict[str, bool],
+    prune_noops: dict[str, bool | None],
+) -> None:
+    for ep_str, flag in prune_noops.items():
+        ep_idx = int(ep_str)
+        if ep_idx not in episodes:
+            raise KeyError(f"未找到轨迹 #{ep_idx}")
+        if flag is True:
+            cur_prune[str(ep_idx)] = True
+        else:
+            cur_prune.pop(str(ep_idx), None)
+
+
 def apply_curation_mutation(
     session: StudioSession,
     *,
@@ -166,6 +182,7 @@ def apply_curation_mutation(
     spike_repairs: dict[str, list[dict[str, Any]] | None] | None = None,
     lag_shifts: dict[str, int | None] | None = None,
     smooth_configs: dict[str, dict[str, Any] | None] | None = None,
+    prune_noops: dict[str, bool | None] | None = None,
 ) -> dict[str, Any]:
     with session._lock:
         cur_decisions = dict(session.recipe.get("decisions") or {})
@@ -175,6 +192,7 @@ def apply_curation_mutation(
         cur_repairs = dict(session.recipe.get("spike_repairs") or {})
         cur_lags = dict(session.recipe.get("lag_shifts") or {})
         cur_smooth = dict(session.recipe.get("smooth_configs") or {})
+        cur_prune = dict(session.recipe.get("prune_noops") or {})
 
         if decisions:
             _apply_decisions_patch(cur_decisions, decisions)
@@ -190,14 +208,14 @@ def apply_curation_mutation(
             _apply_lag_shifts_patch(session.episodes, cur_lags, lag_shifts)
         if smooth_configs:
             _apply_smooth_configs_patch(session.episodes, cur_smooth, smooth_configs)
+        if prune_noops:
+            _apply_prune_noops_patch(session.episodes, cur_prune, prune_noops)
 
-        session.recipe["decisions"] = cur_decisions
-        session.recipe["trims"] = cur_trims
-        session.recipe["task_overrides"] = cur_tasks
-        session.recipe["segments"] = cur_segments
-        session.recipe["spike_repairs"] = cur_repairs
-        session.recipe["lag_shifts"] = cur_lags
-        session.recipe["smooth_configs"] = cur_smooth
+        session.recipe.update({
+            "decisions": cur_decisions, "trims": cur_trims, "task_overrides": cur_tasks,
+            "segments": cur_segments, "spike_repairs": cur_repairs, "lag_shifts": cur_lags,
+            "smooth_configs": cur_smooth, "prune_noops": cur_prune,
+        })
         save_recipe(session.recipe, recipe_cache_root)
         session.recipe_handoff = {
             **session.recipe_handoff,
@@ -463,6 +481,41 @@ def _batch_apply_cohort_curation(
     return affected
 
 
+def _batch_adopt_noop_pruning(
+    session: StudioSession, decisions: dict[str, str], prune_noops: dict[str, bool],
+) -> int:
+    affected = 0
+    for ep_idx, ep in session.episodes.items():
+        key = str(ep_idx)
+        if decisions.get(key) == "drop":
+            continue
+        if int((ep.get("metrics") or {}).get("mid_noop_count") or 0) > 0:
+            prune_noops[key] = True
+            affected += 1
+    return affected
+
+
+def _batch_unify_task_phrasings(
+    session: StudioSession, decisions: dict[str, str], task_overrides: dict[str, str],
+) -> int:
+    kept_eps = [ep for ep_idx, ep in session.episodes.items() if decisions.get(str(ep_idx)) != "drop"]
+    suggested = analyze_dataset_language_quality(kept_eps, task_overrides).get("suggested_overrides") or {}
+    affected = 0
+    for key, canonical in suggested.items():
+        ep = session.episodes.get(int(key))
+        if ep is None:
+            continue
+        orig_t = str(ep.get("task") or "").strip()
+        cur_t = task_overrides.get(key) or orig_t
+        if canonical != cur_t:
+            if canonical == orig_t:
+                task_overrides.pop(key, None)
+            else:
+                task_overrides[key] = canonical
+            affected += 1
+    return affected
+
+
 def apply_batch_action(
     session: StudioSession,
     *,
@@ -483,6 +536,7 @@ def apply_batch_action(
         spike_repairs = dict(session.recipe.get("spike_repairs") or {})
         lag_shifts = dict(session.recipe.get("lag_shifts") or {})
         smooth_configs = dict(session.recipe.get("smooth_configs") or {})
+        prune_noops = dict(session.recipe.get("prune_noops") or {})
 
         if action == "drop_below_score":
             affected = _batch_drop_below_score(session, decisions, score_threshold)
@@ -494,14 +548,8 @@ def apply_batch_action(
             affected = _batch_align_tail_mismatches(session, decisions, trims)
         elif action == "relabel_tasks":
             affected = _batch_relabel_tasks(
-                session,
-                decisions,
-                task_overrides,
-                segments,
-                task_text=task_text,
-                find_text=find_text,
-                replace_text=replace_text,
-                episode_indices=episode_indices,
+                session, decisions, task_overrides, segments,
+                task_text=task_text, find_text=find_text, replace_text=replace_text, episode_indices=episode_indices,
             )
         elif action == "repair_all_spikes":
             affected = _batch_repair_all_spikes(session, decisions, spike_repairs)
@@ -509,6 +557,12 @@ def apply_batch_action(
             affected = _batch_adopt_lag_alignments(session, decisions, lag_shifts)
         elif action == "smooth_high_jerk":
             affected = _batch_smooth_high_jerk(session, decisions, smooth_configs)
+        elif action == "adopt_noop_pruning":
+            affected = _batch_adopt_noop_pruning(session, decisions, prune_noops)
+        elif action == "clear_noop_pruning":
+            affected, prune_noops = len(prune_noops), {}
+        elif action == "unify_task_phrasings":
+            affected = _batch_unify_task_phrasings(session, decisions, task_overrides)
         elif action == "apply_diversity_dedup":
             affected = _batch_apply_diversity_dedup(session, decisions)
         elif action == "apply_cohort_curation":
@@ -516,27 +570,23 @@ def apply_batch_action(
         elif action == "reset_all":
             affected = (
                 len(decisions) + len(trims) + len(task_overrides) + len(segments)
-                + len(spike_repairs) + len(lag_shifts) + len(smooth_configs)
+                + len(spike_repairs) + len(lag_shifts) + len(smooth_configs) + len(prune_noops)
             )
-            decisions, trims, task_overrides, segments, spike_repairs, lag_shifts, smooth_configs = (
-                {}, {}, {}, {}, {}, {}, {},
+            decisions, trims, task_overrides, segments, spike_repairs, lag_shifts, smooth_configs, prune_noops = (
+                {}, {}, {}, {}, {}, {}, {}, {},
             )
         else:
             raise ValueError(f"未知批量操作：{action}")
 
-        session.recipe["decisions"] = decisions
-        session.recipe["trims"] = trims
-        session.recipe["task_overrides"] = task_overrides
-        session.recipe["segments"] = segments
-        session.recipe["spike_repairs"] = spike_repairs
-        session.recipe["lag_shifts"] = lag_shifts
-        session.recipe["smooth_configs"] = smooth_configs
+        session.recipe.update({
+            "decisions": decisions, "trims": trims, "task_overrides": task_overrides,
+            "segments": segments, "spike_repairs": spike_repairs, "lag_shifts": lag_shifts,
+            "smooth_configs": smooth_configs, "prune_noops": prune_noops,
+        })
         save_recipe(session.recipe, recipe_cache_root)
         session.recipe_handoff = {
-            **session.recipe_handoff,
-            "source": "local",
-            "local_updated_at": session.recipe.get("updated_at"),
-            "conflict": None,
+            **session.recipe_handoff, "source": "local",
+            "local_updated_at": session.recipe.get("updated_at"), "conflict": None,
         }
         ep_list = _sort_episodes_bad_first(list(session.episodes.values()))
         summary = compute_before_after_summary(ep_list, session.recipe, repo_or_path=session.repo_or_path)

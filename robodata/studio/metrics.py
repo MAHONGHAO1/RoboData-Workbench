@@ -28,6 +28,7 @@ from .metrics_rules import (
     _validate_timestamps,
     _validate_vector_columns,
 )
+from .noop_filter import build_mid_noop_issue, detect_mid_noop_mask
 from .physics_qc import analyze_episode_physics_qc
 from .signal_remedies import select_adaptive_smooth_config
 from .spike_repair import (
@@ -129,6 +130,7 @@ STUDIO_RULE_LABELS: dict[str, str] = {
     "visual_blur": "画面运动模糊或失焦",
     "visual_exposure": "画面严重过曝或欠曝",
     "visual_occlusion_or_flash": "镜头遮挡或光照骤变",
+    "mid_noop_frames": "轨中无动作冗余帧",
     "custom_team_rule": "不符合自定义厂规",
 }
 
@@ -175,6 +177,9 @@ def _empty_metrics() -> dict[str, Any]:
         "visual_sharpness_median": None,
         "lag_is_hardware_characteristic": False,
         "custom_rule_violations": 0,
+        "mid_noop_count": 0,
+        "mid_noop_ratio": 0.0,
+        "mid_noop_spans": [],
     }
 
 
@@ -259,6 +264,35 @@ def _first_column_row_count(columns: dict[str, Any]) -> int:
         except TypeError:
             continue
     return 0
+
+
+def _run_mid_noop_check(
+    state_mat: np.ndarray | None,
+    action_mat: np.ndarray | None,
+    *,
+    action_space: str,
+    feature_names: list[str] | None,
+    fps: float,
+    idle: dict[str, Any],
+    issues: list[dict[str, Any]],
+    ts_at: Any,
+) -> dict[str, Any]:
+    s_in, s_out = idle.get("suggested_trim_in"), idle.get("suggested_trim_out")
+    noop_trim = [int(s_in), int(s_out)] if (s_in is not None and s_out is not None) else None
+    res = detect_mid_noop_mask(
+        state_mat,
+        action_mat,
+        ep_meta={"metrics": {"action_space": action_space}},
+        feature_names=feature_names,
+        fps=fps,
+        trim=noop_trim,
+    )
+    issue = build_mid_noop_issue(res)
+    if issue is not None:
+        raw_ts = ts_at(issue.get("frame_index"))
+        issue["timestamp"] = round(float(raw_ts), 4) if (raw_ts is not None and math.isfinite(raw_ts)) else None
+        issues.append(issue)
+    return res
 
 
 def analyze_episode_table(
@@ -432,6 +466,11 @@ def analyze_episode_table(
             evidence={"tracking_nrmse": lag_res["tracking_nrmse"], "stall_runs": lag_res["stall_runs"]},
         )
 
+    noop_res = _run_mid_noop_check(
+        state_mat, action_mat, action_space=str(lag_res["action_space"]),
+        feature_names=feature_names, fps=fps, idle=idle, issues=issues, ts_at=ts_at,
+    )
+
     metrics = {
         "idle_head_frames": idle["idle_head_frames"],
         "idle_tail_frames": idle["idle_tail_frames"],
@@ -482,6 +521,9 @@ def analyze_episode_table(
         "visual_sharpness_median": None,
         "lag_is_hardware_characteristic": False,
         "custom_rule_violations": 0,
+        "mid_noop_count": int(noop_res["dropped_count"]),
+        "mid_noop_ratio": float(noop_res["mid_noop_ratio"]),
+        "mid_noop_spans": noop_res["spans"],
     }
     score, grade = compute_quality_score(issues, metrics)
     return {

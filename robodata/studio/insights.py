@@ -24,6 +24,7 @@ from .dataset_toxicity import (
     compute_diversity_selection,
     compute_workspace_coverage,
 )
+from .language_qc import analyze_dataset_language_quality
 from .outcome_triage import compute_task_outcome_triage
 from .signal_remedies import apply_all_signal_remedies
 
@@ -504,6 +505,7 @@ def compute_dataset_insights(
         active_eps, eff_mats, trims, task_overrides, action_conflicts,
         outcome_triage, feature_names, fps=fps,
     )
+    language_qc = analyze_dataset_language_quality(active_eps, task_overrides)
 
     alerts: list[dict[str, Any]] = []
     penalty = 0.0
@@ -581,4 +583,5 @@ def compute_dataset_insights(
         "workspace_coverage": workspace_coverage,
         "diversity_selection": diversity_selection,
         "cohort_curation": cohort_curation,
+        "language_qc": language_qc,
     }

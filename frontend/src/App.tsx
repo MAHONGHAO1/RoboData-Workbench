@@ -422,6 +422,7 @@ function StudioWorkbench() {
                 return res;
               }}
               onAlignTailMismatches={cur.handleAlignTailMismatches}
+              onTogglePruneNoops={cur.handleToggleNoopPruning}
               onResetAll={() => void cur.handleBatchAction('reset_all')}
               onOpenExportedDataset={(outDir) => void cur.handleOpenDataset({ kind: 'local', path: outDir })}
               onOpenSettingsClick={() => openSettingsModal('general')}
@@ -525,6 +526,8 @@ function StudioWorkbench() {
         onToggleTheme={() => setTheme((th) => (th === 'dark' ? 'light' : 'dark'))}
         onOpenDataset={cur.handleOpenDataset}
         onBatchRelabel={cur.handleBatchRelabel}
+        languageQc={cur.datasetInsights?.language_qc}
+        onUnifyPhrasings={cur.handleUnifyTaskPhrasings}
         onExportComplete={handleExportComplete}
         onExportingChange={setProExporting}
         onMergingChange={setMerging}

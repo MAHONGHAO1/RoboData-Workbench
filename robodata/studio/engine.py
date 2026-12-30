@@ -444,6 +444,7 @@ class StudioManager:
         spike_repairs: dict[str, list[dict[str, Any]] | None] | None = None,
         lag_shifts: dict[str, int | None] | None = None,
         smooth_configs: dict[str, dict[str, Any] | None] | None = None,
+        prune_noops: dict[str, bool | None] | None = None,
     ) -> dict[str, Any]:
         return apply_curation_mutation(
             self.get_session(session_id),
@@ -455,6 +456,7 @@ class StudioManager:
             spike_repairs=spike_repairs,
             lag_shifts=lag_shifts,
             smooth_configs=smooth_configs,
+            prune_noops=prune_noops,
         )
 
     def batch_action(
