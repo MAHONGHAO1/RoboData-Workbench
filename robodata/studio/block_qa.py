@@ -52,6 +52,12 @@ class BlockQAConfig:
     occ_blur_suppress: float = 0.25
     occ_exp_suppress: float = 0.30
 
+    moving_view_mad_med: float = 6.0
+    moving_view_mad_p75: float = 11.0
+    moving_blur_abs_sharp_max: float = 160.0
+    moving_occ_sd_ratio_max: float = 0.42
+    moving_occ_sharp_max: float = 120.0
+
 
 DEFAULT_BLOCK_QA_CONFIG = BlockQAConfig()
 
@@ -213,6 +219,46 @@ def _score_blackout_and_freeze(
     return a_freeze
 
 
+def _score_moving_view_blur_and_occ(
+    *,
+    tile_sd_t: np.ndarray,
+    tile_en_t: np.ndarray,
+    sh_t: float,
+    sd_t: float,
+    med_sd: float,
+    ref_med_topk: float,
+    s_global: float,
+    luma_shift: float,
+    d_hi: float,
+    a_exp_t: float,
+    cfg: BlockQAConfig,
+) -> tuple[float, float]:
+    """Coordinate-invariant blur & near-lens occlusion scoring for moving (e.g. wrist/ego) cameras."""
+    k = min(cfg.active_tile_count, int(tile_en_t.size))
+    top_en_sum = float(np.sum(np.sort(tile_en_t)[-k:])) if k > 0 else 0.0
+    blur_sc = 0.0
+    if (
+        ref_med_topk >= cfg.blur_ref_energy_min
+        and sh_t < cfg.moving_blur_abs_sharp_max
+        and abs(s_global) < cfg.blur_max_global_shift
+        and abs(luma_shift) < cfg.blur_max_luma_shift
+    ):
+        focus_ret = top_en_sum / ref_med_topk
+        blur_sc = max(
+            0.0,
+            (cfg.blur_retention_start - focus_ret) / (cfg.blur_retention_start - cfg.blur_retention_full),
+        )
+
+    occ_sc = 0.0
+    sd_ratio = sd_t / max(med_sd, 4.5)
+    flat_frac = float(np.mean((tile_sd_t < 10.0) & (tile_en_t < cfg.occ_energy_cap)))
+    if sh_t < cfg.moving_occ_sharp_max and sd_ratio < cfg.moving_occ_sd_ratio_max and flat_frac >= 0.70:
+        occ_sc = 2.0 + ((cfg.moving_occ_sd_ratio_max - sd_ratio) / 0.10) + ((cfg.moving_occ_sharp_max - sh_t) / 40.0)
+        if a_exp_t >= 1.0 and d_hi >= cfg.exp_over_hi_min:
+            occ_sc *= cfg.occ_exp_suppress
+    return blur_sc, occ_sc
+
+
 def _score_block_qa_frames(
     feats: dict[str, np.ndarray],
     a_freeze: np.ndarray,
@@ -225,6 +271,8 @@ def _score_block_qa_frames(
         valid_mask = np.ones(n, dtype=bool)
 
     mu_global = feats["mu_global"]
+    sd_global = feats["sd_global"]
+    sh_global = feats["sh_global"]
     hi_ratio = feats["hi_ratio"]
     lo_ratio = feats["lo_ratio"]
     ent_global = feats["ent_global"]
@@ -233,6 +281,7 @@ def _score_block_qa_frames(
     tile_en = feats["tile_en"]
 
     med_mu = float(np.median(mu_global[valid_mask]))
+    med_sd = float(np.median(sd_global[valid_mask]))
     med_hi = float(np.median(hi_ratio[valid_mask]))
     med_lo = float(np.median(lo_ratio[valid_mask]))
     med_ent = float(np.median(ent_global[valid_mask]))
@@ -242,8 +291,20 @@ def _score_block_qa_frames(
     med_tile_sd = np.median(tile_sd[valid_mask], axis=0)
     med_tile_en = np.median(tile_en[valid_mask], axis=0)
     q75_tile_en = np.percentile(tile_en[valid_mask], 75, axis=0)
-    active_tiles = np.argsort(q75_tile_en)[-min(cfg.active_tile_count, tile_en.shape[1]) :]
+    k_act = min(cfg.active_tile_count, tile_en.shape[1])
+    active_tiles = np.argsort(q75_tile_en)[-k_act:]
     ref_med_active = float(np.sum(med_tile_en[active_tiles])) + 1e-4
+
+    # Detect non-stationary moving viewpoints (e.g. wrist/ego cameras) where fixed (r,c) tile medians do not track one surface
+    moving_view = (
+        float(np.median(mad_tile_mu)) >= cfg.moving_view_mad_med
+        and float(np.percentile(mad_tile_mu, 75)) >= cfg.moving_view_mad_p75
+    )
+    ref_med_topk = (
+        float(np.median(np.sum(np.sort(tile_en[valid_mask], axis=1)[:, -k_act:], axis=1))) + 1e-4
+        if moving_view
+        else ref_med_active
+    )
 
     a_exp = np.zeros(n, dtype=np.float64)
     a_occ = np.zeros(n, dtype=np.float64)
@@ -289,6 +350,23 @@ def _score_block_qa_frames(
                 (max(0.0, abs(luma_shift) - cfg.exp_luma_min) / 27.0) * (0.65 + 1.8 * d_lo + ent_drop),
             )
         a_exp[t] = float(max(over_sc, under_sc))
+
+        if moving_view:
+            b_sc, o_sc = _score_moving_view_blur_and_occ(
+                tile_sd_t=tile_sd[t],
+                tile_en_t=tile_en[t],
+                sh_t=float(sh_global[t]),
+                sd_t=float(sd_global[t]),
+                med_sd=med_sd,
+                ref_med_topk=ref_med_topk,
+                s_global=s_global,
+                luma_shift=luma_shift,
+                d_hi=d_hi,
+                a_exp_t=a_exp[t],
+                cfg=cfg,
+            )
+            a_blur[t], a_occ[t] = float(b_sc), float(o_sc)
+            continue
 
         focus_ret = float(focus_ret_all[t])
         q75_active_ret = float(q75_active_all[t])

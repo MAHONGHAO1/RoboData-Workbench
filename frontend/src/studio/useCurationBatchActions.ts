@@ -62,6 +62,67 @@ export function useCurationBatchActions({
     [session, opSeqRef, patchQueueRef, setSession, setUndoStack, showToast, tr],
   );
 
+  const handleUnifyTaskPhrasings = useCallback(async () => {
+    if (!session) return;
+    const targetSessionId = session.session_id;
+    setBusyBatch(true);
+    try {
+      opSeqRef.current += 1;
+      await patchQueueRef.current.catch(() => {});
+      const res = await studioApi.batchAction(targetSessionId, { action: 'unify_task_phrasings' });
+      setSession((prev) =>
+        prev && prev.session_id === targetSessionId
+          ? { ...prev, recipe: res.recipe, summary: res.summary }
+          : prev,
+      );
+      setUndoStack([]);
+      showToast(
+        res.affected > 0
+          ? tr(`已一键规范 ${res.affected} 条轨迹的同义任务措辞`, `Unified task phrasings across ${res.affected} episode(s)`)
+          : tr('所有任务措辞已保持一致，无需规范', 'Task phrasings are already consistent'),
+      );
+    } finally {
+      setBusyBatch(false);
+    }
+  }, [session, opSeqRef, patchQueueRef, setSession, setUndoStack, showToast, tr]);
+
+  const handleToggleNoopPruning = useCallback(
+    async (enable: boolean) => {
+      if (!session) return;
+      const targetSessionId = session.session_id;
+      setBusyBatch(true);
+      try {
+        opSeqRef.current += 1;
+        await patchQueueRef.current.catch(() => {});
+        const action = enable ? 'adopt_noop_pruning' : 'clear_noop_pruning';
+        const res = await studioApi.batchAction(targetSessionId, { action });
+        setSession((prev) =>
+          prev && prev.session_id === targetSessionId
+            ? { ...prev, recipe: res.recipe, summary: res.summary }
+            : prev,
+        );
+        setUndoStack([]);
+        showToast(
+          enable
+            ? tr(
+                `已对 ${res.affected} 条轨迹启用中段空操作帧剔除（导出将自动切换为物理重编码）`,
+                `Enabled mid-episode no-op pruning for ${res.affected} episode(s) (export switches to physical re-encoding)`,
+              )
+            : tr('已关闭中段空操作帧剔除', 'Cleared mid-episode no-op pruning'),
+        );
+      } catch (err) {
+        showToast(
+          err instanceof Error
+            ? tr(`切换空操作剔除失败：${err.message}`, `Failed to toggle no-op pruning: ${err.message}`)
+            : tr('切换空操作剔除失败', 'Failed to toggle no-op pruning'),
+        );
+      } finally {
+        setBusyBatch(false);
+      }
+    },
+    [session, opSeqRef, patchQueueRef, setSession, setUndoStack, showToast, tr],
+  );
+
   const handleAlignTailMismatches = useCallback(async (): Promise<number> => {
     if (!session) return 0;
     const existingDecisions = session.recipe.decisions || {};
@@ -352,6 +413,8 @@ export function useCurationBatchActions({
   return {
     busyBatch,
     handleBatchRelabel,
+    handleUnifyTaskPhrasings,
+    handleToggleNoopPruning,
     handleAlignTailMismatches,
     handleAutoClean,
     handleDropDuplicates,

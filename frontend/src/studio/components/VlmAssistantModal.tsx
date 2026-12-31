@@ -6,6 +6,7 @@ import {
   Scissors,
   Search,
   Settings,
+  ShieldAlert,
   Sparkles,
 } from 'lucide-react';
 import { Button } from '../../components/ui/button';
@@ -20,6 +21,7 @@ import type {
   SubtaskSegment,
   VlmAutoSegmentResponse,
   VlmSearchResponse,
+  VlmTaskConflictResponse,
   VlmTriageResponse,
 } from '../types';
 
@@ -52,23 +54,29 @@ export function VlmAssistantModal({
   const [triageRes, setTriageRes] = useState<VlmTriageResponse | null>(null);
   const [segmenting, setSegmenting] = useState(false);
   const [segRes, setSegRes] = useState<VlmAutoSegmentResponse | null>(null);
+  const [checkingConflict, setCheckingConflict] = useState(false);
+  const [conflictRes, setConflictRes] = useState<VlmTaskConflictResponse | null>(null);
   const [applying, setApplying] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const searchSeqRef = useRef(0);
   const triageSeqRef = useRef(0);
   const segmentSeqRef = useRef(0);
+  const conflictSeqRef = useRef(0);
 
   useEffect(() => {
     searchSeqRef.current += 1;
     triageSeqRef.current += 1;
     segmentSeqRef.current += 1;
+    conflictSeqRef.current += 1;
     setSearching(false);
     setTriaging(false);
     setSegmenting(false);
+    setCheckingConflict(false);
     setSearchRes(null);
     setTriageRes(null);
     setSegRes(null);
+    setConflictRes(null);
     setNotice('');
     setError('');
   }, [session?.session_id]);
@@ -76,10 +84,13 @@ export function VlmAssistantModal({
   useEffect(() => {
     triageSeqRef.current += 1;
     segmentSeqRef.current += 1;
+    conflictSeqRef.current += 1;
     setTriaging(false);
     setSegmenting(false);
+    setCheckingConflict(false);
     setTriageRes(null);
     setSegRes(null);
+    setConflictRes(null);
     setNotice('');
     setError('');
   }, [selectedEp]);
@@ -130,6 +141,23 @@ export function VlmAssistantModal({
       if (seq === segmentSeqRef.current) setError(err instanceof Error ? err.message : t('自动切段失败', 'Auto-segment failed'));
     } finally {
       if (seq === segmentSeqRef.current) setSegmenting(false);
+    }
+  };
+
+  const handleCheckTaskConflict = async () => {
+    if (!session || checkingConflict) return;
+    const seq = ++conflictSeqRef.current;
+    setCheckingConflict(true);
+    setError('');
+    try {
+      const res = await studioApi.vlmCheckTaskConflict(session.session_id, selectedEp);
+      if (seq === conflictSeqRef.current) setConflictRes(res);
+    } catch (err) {
+      if (seq === conflictSeqRef.current) {
+        setError(err instanceof Error ? err.message : t('图文语义冲突检查失败', 'Task-video conflict check failed'));
+      }
+    } finally {
+      if (seq === conflictSeqRef.current) setCheckingConflict(false);
     }
   };
 
@@ -377,6 +405,87 @@ export function VlmAssistantModal({
                     </div>
                   )}
                 </div>
+              </div>
+
+              {/* 4. Optional VLM Task-Video Semantic Conflict Check */}
+              <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="font-semibold text-[var(--fg-primary)]">
+                      {t(`4. 轨迹 #${selectedEp} 图文语义冲突检查（可选 VLM）`, `4. Episode #${selectedEp} Task-Video Conflict Check (Optional VLM)`)}
+                    </div>
+                    <div className="text-[11px] text-[var(--fg-muted)]">
+                      {t(
+                        '抽取 1×3 关键帧拼图核对画面动作与任务指令是否一致；未配置 VLM 时安全跳过。',
+                        'Samples a 1×3 keyframe strip to verify whether video frames match the task label; safely skipped when VLM is unconfigured.',
+                      )}
+                    </div>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    disabled={checkingConflict}
+                    onClick={() => void handleCheckTaskConflict()}
+                  >
+                    {checkingConflict ? <Loader2 className="h-3 w-3 animate-spin" /> : <ShieldAlert className="h-3 w-3" />}
+                    <span>{t('检查图文冲突', 'Check Conflict')}</span>
+                  </Button>
+                </div>
+
+                {conflictRes && (
+                  <div className="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-2.5 space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      {!conflictRes.available || conflictRes.mode === 'offline_skipped' || conflictRes.mode === 'no_frames_skipped' ? (
+                        <span className="rounded bg-slate-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--fg-secondary)]">
+                          {conflictRes.mode === 'no_frames_skipped'
+                            ? t('已跳过 · 无可用帧', 'SKIPPED · NO FRAMES')
+                            : t('已跳过 · 离线模式', 'SKIPPED · OFFLINE')}
+                        </span>
+                      ) : conflictRes.conflict ? (
+                        <span className="rounded bg-red-500/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[var(--danger)]">
+                          {t('图文冲突', 'CONFLICT')} ({Math.round(conflictRes.confidence * 100)}%)
+                        </span>
+                      ) : (
+                        <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                          {t('图文一致', 'CONSISTENT')} ({Math.round(conflictRes.confidence * 100)}%)
+                        </span>
+                      )}
+                      <span
+                        className={cn(
+                          'rounded px-1.5 py-0.5 font-mono text-[10px]',
+                          conflictRes.mode === 'vlm'
+                            ? 'bg-sky-500/15 text-sky-600 dark:text-sky-300'
+                            : 'bg-slate-500/15 text-[var(--fg-muted)]',
+                        )}
+                      >
+                        {conflictRes.mode === 'vlm'
+                          ? t(`VLM 视觉${conflictRes.model ? ` · ${conflictRes.model}` : ''}`, `VLM${conflictRes.model ? ` · ${conflictRes.model}` : ''}`)
+                          : conflictRes.mode}
+                      </span>
+                    </div>
+
+                    {conflictRes.observed_action && (
+                      <div className="text-[11px] text-[var(--fg-secondary)]">
+                        <span className="font-medium text-[var(--fg-muted)]">{t('画面观察动作：', 'Observed action: ')}</span>
+                        <span>{conflictRes.observed_action}</span>
+                      </div>
+                    )}
+
+                    <p className="text-[11px] text-[var(--fg-primary)]">
+                      {translateBackendText(conflictRes.reason, lang)}
+                    </p>
+
+                    {conflictRes.sampled_frames && conflictRes.sampled_frames.length > 0 && (
+                      <div className="font-mono text-[10px] text-[var(--fg-muted)]">
+                        {t(
+                          `抽帧：${conflictRes.sampled_frames.map((f) => `#${f}`).join(', ')}`,
+                          `Keyframes: ${conflictRes.sampled_frames.map((f) => `#${f}`).join(', ')}`,
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             </>
           )}

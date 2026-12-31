@@ -12,7 +12,102 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code_changed: ${{ steps.filter.outputs.code_changed }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - id: filter
+        name: Classify changed files (docs-only vs code)
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            echo "workflow_dispatch -> code_changed=true"
+            echo "code_changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          BASE_SHA=""
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            BASE_SHA="$PR_BASE_SHA"
+          elif [[ "$EVENT_NAME" == "push" ]]; then
+            if [[ -n "$PUSH_BEFORE_SHA" && "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]]; then
+              BASE_SHA="$PUSH_BEFORE_SHA"
+            else
+              BASE_SHA="HEAD~1"
+            fi
+          fi
+
+          if [[ -z "$BASE_SHA" ]]; then
+            echo "No base SHA resolved -> code_changed=true"
+            echo "code_changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [[ "$BASE_SHA" != "HEAD~1" ]] && ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$BASE_SHA" 2>/dev/null || true
+          fi
+
+          if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            echo "Base commit $BASE_SHA unavailable -> code_changed=true"
+            echo "code_changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          CHANGED="$(git -c core.quotePath=false diff --name-only "$BASE_SHA" HEAD)"
+          echo "Changed files:"
+          echo "$CHANGED"
+
+          if [[ -z "$CHANGED" ]]; then
+            echo "Empty diff -> code_changed=true"
+            echo "code_changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          DOC_REGEX='^((README[^/]*\.md|CHANGELOG\.md|CONTRIBUTING\.md|DESIGN\.md|LICENSE)$|docs/)'
+          CODE_CHANGED="false"
+          while IFS= read -r file; do
+            if [[ -z "$file" ]]; then
+              continue
+            fi
+            if [[ ! "$file" =~ $DOC_REGEX ]]; then
+              echo "Non-doc change detected: $file"
+              CODE_CHANGED="true"
+              break
+            fi
+          done <<< "$CHANGED"
+
+          echo "code_changed=$CODE_CHANGED"
+          echo "code_changed=$CODE_CHANGED" >> "$GITHUB_OUTPUT"
+
+  docs-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+      - name: Install locked dependencies
+        run: uv sync --locked --extra all
+      - name: Verify version & docs link consistency
+        run: uv run --locked --extra all python -m pytest tests/test_version_consistency.py -q
+
   lint:
+    needs: changes
+    if: needs.changes.outputs.code_changed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -31,6 +126,8 @@ jobs:
         run: uv run --locked --extra all vulture robodata scripts tools/conversion --exclude tools/conversion/.venv --min-confidence 80
 
   frontend-tests:
+    needs: changes
+    if: needs.changes.outputs.code_changed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -82,6 +179,8 @@ jobs:
           npm run test:e2e
 
   python-tests:
+    needs: changes
+    if: needs.changes.outputs.code_changed == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -127,6 +226,8 @@ jobs:
         run: uv run --locked --extra all robodata verify-fixtures
 
   cli-only-smoke:
+    needs: changes
+    if: needs.changes.outputs.code_changed == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -157,6 +258,8 @@ jobs:
           uv run --locked --no-dev --no-sync robodata verify-fixtures
 
   legacy-compat-matrix:
+    needs: changes
+    if: needs.changes.outputs.code_changed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

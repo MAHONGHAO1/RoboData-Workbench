@@ -105,6 +105,7 @@ def run_quality_check_op(
             "action_conflicts": raw_ins.get("action_conflicts"),
             "workspace_coverage": raw_ins.get("workspace_coverage"),
             "outcome_triage": raw_ins.get("outcome_triage"),
+            "cohort_curation": raw_ins.get("cohort_curation"),
         }
 
     return {

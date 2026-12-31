@@ -25,6 +25,10 @@ const PLAIN_RULE_LABELS: Record<string, string> = {
   visual_blur: '画面运动模糊或失焦',
   visual_exposure: '画面严重过曝或欠曝',
   visual_occlusion_or_flash: '镜头遮挡或光照骤变',
+  mid_noop_frames: '轨迹中段空操作停顿',
+  task_missing_or_placeholder: '任务指令缺失或占位符',
+  task_phrasing_inconsistent: '同义任务措辞不统一',
+  task_distribution_imbalance: '多任务分布极度不均',
   custom_team_rule: '不符合自定义检查规矩',
 };
 
@@ -52,6 +56,10 @@ const PLAIN_RULE_LABELS_EN: Record<string, string> = {
   visual_blur: 'Motion blur or defocus',
   visual_exposure: 'Severe over/under-exposure',
   visual_occlusion_or_flash: 'Camera occlusion or lighting flash',
+  mid_noop_frames: 'Mid-episode no-op pause',
+  task_missing_or_placeholder: 'Missing or placeholder task',
+  task_phrasing_inconsistent: 'Inconsistent task phrasing',
+  task_distribution_imbalance: 'Severe task distribution imbalance',
   custom_team_rule: 'Custom team rule violation',
 };
 
@@ -74,6 +82,7 @@ export const ACTION_QUALITY_RULES = new Set([
   'state_action_lag',
   'action_tracking_stall',
   'joint_limit_saturation',
+  'mid_noop_frames',
 ]);
 
 export const FORMAT_INTEGRITY_RULES = new Set([
@@ -85,6 +94,9 @@ export const FORMAT_INTEGRITY_RULES = new Set([
   'timestamp_monotonic',
   'timestamp_interval',
   'frame_index',
+  'task_missing_or_placeholder',
+  'task_phrasing_inconsistent',
+  'task_distribution_imbalance',
   'custom_team_rule',
 ]);
 

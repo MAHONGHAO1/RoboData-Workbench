@@ -328,3 +328,67 @@ def test_short_clips_duplicate_clean_indices_and_1x3_triage(monkeypatch: pytest.
     ho = find_bimanual_handoff_dp(e_l, e_r, fps=30.0)
     assert abs(ho - 70) <= 3
     assert find_bimanual_handoff_dp(np.array([1.0, 0.0]), np.array([0.0, 1.0])) == 1
+
+
+def test_block_qa_moving_viewpoint_white_table_no_fp_and_real_defects_preserved():
+    """Moving wrist/ego camera panning from a crisp white table into textured scenes must not FP, yet still catch real blur/occlusion/exposure."""
+    h, w = 180, 320
+    yy, xx = np.mgrid[0:h, 0:w]
+    frames: list[np.ndarray] = []
+    for t in range(12):
+        rng = np.random.default_rng(700 + t)
+        if t == 0:
+            # Frame 0: clean bright tabletop on 60% of frame + crisp dark hand/object edge on bottom-right (TAPTIC wrist f=0 pattern)
+            img = np.full((h, w), 148.0, dtype=np.float32)
+            img[105:, 170:] = (75.0 + 38.0 * (((xx[105:, 170:] // 10 + yy[105:, 170:] // 10) % 2) * 2 - 1)).astype(np.float32)
+        else:
+            # Moving wrist pans across shifting bright/dark bands + dense texture -> high per-tile temporal MAD
+            phase_x = int(t * 26)
+            phase_y = int(t * 17)
+            macro = 55.0 * np.sin((xx + phase_x) / 48.0) * np.cos((yy + phase_y) / 36.0)
+            tex = 36.0 * ((((xx + phase_x) // 10 + (yy + phase_y) // 10) % 2) * 2 - 1)
+            img = np.clip(108.0 + macro + tex + rng.normal(0.0, 2.0, (h, w)), 0.0, 255.0).astype(np.float32)
+        frames.append(img)
+
+    # 1. Clean moving wrist sequence -> ZERO false positives in Block-QA and evaluate_visual_sequence
+    bqa_clean = evaluate_block_qa_gate(frames, fps=30.0, check_freeze=False)
+    assert bqa_clean["has_defect"] is False
+    assert bqa_clean["dominant_defect"] == "clean"
+    vis_clean = evaluate_visual_sequence([(i * 15, g) for i, g in enumerate(frames)], camera_name="wrist", fps=30.0)
+    assert vis_clean["issues"] == []
+
+    # 2. Real severe motion blur on 3 frames of the moving wrist camera -> MUST still catch visual_blur
+    blurred = [g.copy() for g in frames]
+    for t in (4, 5, 6):
+        arr = blurred[t]
+        for _ in range(8):
+            p = np.pad(arr, 2, mode="edge")
+            arr = (
+                p[:-4, :-4] + p[:-4, 2:-2] + p[:-4, 4:]
+                + p[2:-2, :-4] + p[2:-2, 2:-2] + p[2:-2, 4:]
+                + p[4:, :-4] + p[4:, 2:-2] + p[4:, 4:]
+            ) / 9.0
+        blurred[t] = arr.astype(np.float32)
+    bqa_blur = evaluate_block_qa_gate(blurred, fps=30.0, check_freeze=False)
+    assert bqa_blur["has_defect"] is True
+    assert "motion_blur" in bqa_blur["defect_types"]
+    vis_blur = evaluate_visual_sequence([(i * 15, g) for i, g in enumerate(blurred)], camera_name="wrist", fps=30.0)
+    assert any(it["rule"] == "visual_blur" for it in vis_blur["issues"])
+
+    # 3. Real near-lens occlusion (flat defocused hand covering lens) on moving wrist camera -> MUST still catch
+    occluded = [g.copy() for g in frames]
+    for t in (5, 6):
+        occluded[t] = (145.0 + 0.01 * xx + 0.01 * yy).astype(np.float32)
+    bqa_occ = evaluate_block_qa_gate(occluded, fps=30.0, check_freeze=False)
+    assert bqa_occ["has_defect"] is True
+    assert "near_lens_occlusion" in bqa_occ["defect_types"]
+    vis_occ = evaluate_visual_sequence([(i * 15, g) for i, g in enumerate(occluded)], camera_name="wrist", fps=30.0)
+    assert any(it["rule"] == "visual_occlusion_or_flash" for it in vis_occ["issues"])
+
+    # 4. Real exposure drift on moving wrist camera -> MUST still catch
+    exposed = [g.copy() for g in frames]
+    for t in (7, 8, 9):
+        exposed[t] = np.clip(exposed[t] + 100.0, 0.0, 255.0).astype(np.float32)
+    bqa_exp = evaluate_block_qa_gate(exposed, fps=30.0, check_freeze=False)
+    assert bqa_exp["has_defect"] is True
+    assert "exposure_drift" in bqa_exp["defect_types"]

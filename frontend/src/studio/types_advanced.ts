@@ -17,11 +17,15 @@ export type AccelModeOption = 'auto' | 'gpu' | 'cpu_mp' | 'cpu_compat' | 'compat
 
 export type ExportFormatOption = 'lerobot_v3' | 'lerobot_v21' | 'aloha_hdf5';
 
+export type ImageOrientationOption = 'none' | 'rotate_180' | 'flip_h' | 'flip_v';
+
 export interface TransformSpec {
   target_fps?: number | null;
   resize_width?: number | null;
   resize_height?: number | null;
   crop_mode?: 'none' | 'center';
+  image_orientation?: ImageOrientationOption;
+  camera_orientations?: Record<string, ImageOrientationOption>;
   unit_convert?: 'none' | 'deg2rad' | 'rad2deg';
   unit_dims?: number[] | null;
   action_mode?: 'keep' | 'abs_to_delta' | 'delta_to_abs';
@@ -182,6 +186,68 @@ interface DiversitySelectionSummary {
   }>;
 }
 
+interface LanguageQcVariant {
+  task: string;
+  count: number;
+  is_canonical: boolean;
+}
+
+interface LanguageQcPhrasingCluster {
+  normalized_key: string;
+  canonical_task: string;
+  variants: LanguageQcVariant[];
+  episode_count: number;
+  affected_episodes: number[];
+}
+
+interface LanguageQcImbalanceInfo {
+  rule: string;
+  label: string;
+  severity: 'info' | 'warning' | 'error';
+  total_valid_episodes: number;
+  unique_task_count: number;
+  max_task: string;
+  max_count: number;
+  min_task: string;
+  min_count: number;
+  ratio: number;
+  message: string;
+  message_zh: string;
+  message_en: string;
+}
+
+interface LanguageQcIssue {
+  rule: string;
+  label: string;
+  severity: 'info' | 'warning' | 'error';
+  message: string;
+  message_zh: string;
+  message_en: string;
+  episodes: number[];
+  evidence: Record<string, unknown>;
+}
+
+export interface LanguageQcSummary {
+  unique_task_count: number;
+  missing_or_placeholder_episodes: number[];
+  phrasing_clusters: LanguageQcPhrasingCluster[];
+  suggested_overrides: Record<string, string>;
+  imbalance_info: LanguageQcImbalanceInfo | null;
+  task_counts: Record<string, number>;
+  issues: LanguageQcIssue[];
+}
+
+export interface VlmTaskConflictResponse {
+  available: boolean;
+  conflict: boolean;
+  confidence: number;
+  observed_action: string;
+  reason: string;
+  mode: 'vlm' | 'offline_skipped' | 'no_frames_skipped' | string;
+  model?: string;
+  sampled_frames?: number[];
+}
+
 export interface DatasetInsights {
   active_episodes: number;
   total_episodes: number;
@@ -222,6 +288,7 @@ export interface DatasetInsights {
   action_conflicts?: ActionConflictsSummary;
   workspace_coverage?: WorkspaceCoverageSummary;
   diversity_selection?: DiversitySelectionSummary;
+  language_qc?: LanguageQcSummary;
 }
 
 export interface BatchTemplate {

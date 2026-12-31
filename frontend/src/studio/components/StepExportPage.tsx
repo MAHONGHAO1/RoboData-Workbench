@@ -20,7 +20,7 @@ import { ExportResultCard } from './ExportResultCard';
 import { copyTextToClipboard, triggerBlobDownload } from './RecipeHandoffPopover';
 import { StepExportAdvancedOptions } from './StepExportAdvancedOptions';
 import { StepExportDeliverables, StepExportPipelineBar } from './StepExportDeliverables';
-import { validateTransformSpec } from './TransformToolboxPanel';
+import { hasActiveTransformSpec, validateTransformSpec } from './TransformToolboxPanel';
 
 interface StepExportPageProps {
   session: StudioSessionSnapshot;
@@ -45,6 +45,7 @@ interface StepExportPageProps {
     transforms?: TransformSpec;
   }) => Promise<ExportResponse>;
   onAlignTailMismatches?: () => Promise<number>;
+  onTogglePruneNoops?: (enable: boolean) => Promise<void>;
   onResetAll: () => void;
   onOpenExportedDataset: (outputDir: string) => void;
   onOpenSettingsClick?: () => void;
@@ -64,6 +65,7 @@ export function StepExportPage({
   onNotify,
   onExport,
   onAlignTailMismatches,
+  onTogglePruneNoops,
   onResetAll,
   onOpenExportedDataset,
   onOpenSettingsClick,
@@ -153,14 +155,19 @@ export function StepExportPage({
   };
 
   const effectiveTargetPath = outputDir.trim() || defaultExportRoot;
-  const hasActiveTransform = Boolean(
-    transforms.target_fps != null ||
-      transforms.resize_width != null ||
-      transforms.resize_height != null ||
-      (transforms.unit_convert && transforms.unit_convert !== 'none') ||
-      (transforms.action_mode && transforms.action_mode !== 'keep'),
-  );
-  const requiresPhysical = isFrameSource || exportFormat !== 'lerobot_v3' || hasActiveTransform;
+  const hasActiveTransform = hasActiveTransformSpec(transforms);
+  const pruneNoopsActive = Object.values(session.recipe.prune_noops || {}).some(Boolean);
+  let midNoopEpisodesCount = 0;
+  let midNoopFramesCount = 0;
+  for (const ep of session.episodes) {
+    if (session.recipe.decisions?.[String(ep.episode_index)] === 'drop') continue;
+    const cnt = ep.metrics.mid_noop_count ?? 0;
+    if (cnt > 0) {
+      midNoopEpisodesCount += 1;
+      midNoopFramesCount += cnt;
+    }
+  }
+  const requiresPhysical = isFrameSource || exportFormat !== 'lerobot_v3' || hasActiveTransform || pruneNoopsActive;
   const extractWinDrive = (p: string): string | null => {
     const m = /^([a-zA-Z]):[\\/]/.exec(p.trim());
     return m ? m[1].toUpperCase() : null;
@@ -351,15 +358,7 @@ export function StepExportPage({
                     transforms={transforms}
                     onTransformsChange={(next) => {
                       setTransforms(next);
-                      if (
-                        next.target_fps != null ||
-                        next.resize_width != null ||
-                        next.resize_height != null ||
-                        (next.unit_convert && next.unit_convert !== 'none') ||
-                        (next.action_mode && next.action_mode !== 'keep')
-                      ) {
-                        setMode('physical');
-                      }
+                      if (hasActiveTransformSpec(next)) setMode('physical');
                     }}
                     sourceFps={session.fps}
                     accelMode={accelMode}
@@ -383,6 +382,18 @@ export function StepExportPage({
                     lerobotEditCommand={s.lerobot_edit_command}
                     copiedCli={copiedCli}
                     onCopyCli={() => void handleCopyCli()}
+                    pruneNoopsEnabled={pruneNoopsActive}
+                    midNoopEpisodesCount={midNoopEpisodesCount}
+                    midNoopFramesCount={midNoopFramesCount}
+                    busyNoopAction={busyBatch || exporting}
+                    onTogglePruneNoops={
+                      onTogglePruneNoops
+                        ? async (enable) => {
+                            await onTogglePruneNoops(enable);
+                            if (enable) setMode('physical');
+                          }
+                        : undefined
+                    }
                   />
 
                   {(s.tail_mismatch_unaligned ?? 0) > 0 && onAlignTailMismatches && (

@@ -15,6 +15,7 @@ export interface CurationPatchPayload {
   spike_repairs?: Record<string, SpikeRepairEntry[] | null>;
   lag_shifts?: Record<string, number | null>;
   smooth_configs?: Record<string, SmoothConfig | null>;
+  prune_noops?: Record<string, boolean | null>;
 }
 
 export function stripUndoEntryId(entry: UndoEntry): CurationPatchPayload {
@@ -70,6 +71,12 @@ export function buildInverseUndoEntry(
       inverse.smooth_configs[k] = currentRecipe.smooth_configs?.[k] ?? null;
     }
   }
+  if (patch.prune_noops) {
+    inverse.prune_noops = {};
+    for (const k of Object.keys(patch.prune_noops)) {
+      inverse.prune_noops[k] = currentRecipe.prune_noops?.[k] ?? null;
+    }
+  }
   return inverse;
 }
 
@@ -84,6 +91,7 @@ export function mergeOptimisticRecipePatch(
   const nextRepairs = { ...(prevRecipe.spike_repairs || {}) };
   const nextLags = { ...(prevRecipe.lag_shifts || {}) };
   const nextSmooth = { ...(prevRecipe.smooth_configs || {}) };
+  const nextPruneNoops = { ...(prevRecipe.prune_noops || {}) };
 
   if (patch.decisions) {
     for (const [k, v] of Object.entries(patch.decisions)) {
@@ -127,6 +135,12 @@ export function mergeOptimisticRecipePatch(
       else nextSmooth[k] = v;
     }
   }
+  if (patch.prune_noops) {
+    for (const [k, v] of Object.entries(patch.prune_noops)) {
+      if (!v) delete nextPruneNoops[k];
+      else nextPruneNoops[k] = true;
+    }
+  }
 
   return {
     ...prevRecipe,
@@ -137,5 +151,6 @@ export function mergeOptimisticRecipePatch(
     spike_repairs: nextRepairs,
     lag_shifts: nextLags,
     smooth_configs: nextSmooth,
+    prune_noops: nextPruneNoops,
   };
 }

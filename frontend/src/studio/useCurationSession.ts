@@ -451,6 +451,8 @@ export function useCurationSession({
   const {
     busyBatch,
     handleBatchRelabel,
+    handleUnifyTaskPhrasings,
+    handleToggleNoopPruning,
     handleAlignTailMismatches,
     handleAutoClean,
     handleDropDuplicates,
@@ -507,6 +509,8 @@ export function useCurationSession({
     handleClearSegments,
     handleApplySegments,
     handleBatchRelabel,
+    handleUnifyTaskPhrasings,
+    handleToggleNoopPruning,
     handleTrimChange,
     handleSetTrimIn,
     handleSetTrimOut,

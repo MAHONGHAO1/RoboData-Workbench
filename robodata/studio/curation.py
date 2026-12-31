@@ -127,6 +127,12 @@ def normalize_spike_repairs(raw_repairs: Any, n_frames: int) -> list[dict[str, A
     ]
 
 
+def _sanitize_prune_noops(raw_prune: Any, ep_allowed: Any) -> dict[str, bool]:
+    if not isinstance(raw_prune, dict):
+        return {}
+    return {str(k): True for k, v in raw_prune.items() if ep_allowed(str(k))[0] and v is True}
+
+
 def sanitize_recipe_dict(
     raw_data: dict[str, Any],
     *,
@@ -197,6 +203,7 @@ def sanitize_recipe_dict(
     lag_shifts = {k: v for k, v in raw_lags.items() if _ep_allowed(k)[0]}
     raw_smooth = normalize_smooth_configs(data.get("smooth_configs"))
     smooth_configs = {k: v for k, v in raw_smooth.items() if _ep_allowed(k)[0]}
+    prune_noops = _sanitize_prune_noops(data.get("prune_noops"), _ep_allowed)
 
     return {
         "schema_version": 3,
@@ -210,6 +217,7 @@ def sanitize_recipe_dict(
         "spike_repairs": spike_repairs,
         "lag_shifts": lag_shifts,
         "smooth_configs": smooth_configs,
+        "prune_noops": prune_noops,
     }
 
 
@@ -281,6 +289,31 @@ def _resolve_active_repairs(
     return ep_repairs
 
 
+def _count_pruned_noop_frames(
+    metrics: dict[str, Any],
+    ranges: list[tuple[int, int]],
+    t_in: int,
+    t_out: int,
+    kept_len: int,
+) -> int:
+    spans = metrics.get("mid_noop_spans") or []
+    if spans and ranges:
+        total = 0
+        lo_lim, hi_lim = t_in + 1, t_out - 1
+        for a, b in ranges:
+            seg_drop = 0
+            r_lo, r_hi = max(a, lo_lim), min(b, hi_lim)
+            if r_lo <= r_hi:
+                for sp in spans:
+                    if isinstance(sp, (list, tuple)) and len(sp) == 2:
+                        ov_s, ov_e = max(r_lo, int(sp[0])), min(r_hi, int(sp[1]))
+                        if ov_s <= ov_e:
+                            seg_drop += ov_e - ov_s + 1
+            total += min(seg_drop, max(0, (b - a + 1) - 1))
+        return total
+    return min(max(0, int(metrics.get("mid_noop_count") or 0)), max(0, kept_len - 1))
+
+
 def _summarize_kept_episode(
     ep: dict[str, Any],
     key: str,
@@ -294,6 +327,7 @@ def _summarize_kept_episode(
     spike_repairs_map = recipe.get("spike_repairs") or {}
     lag_shifts_map = recipe.get("lag_shifts") or {}
     smooth_configs_map = recipe.get("smooth_configs") or {}
+    prune_noops_map = recipe.get("prune_noops") or {}
     n_frames = int(ep.get("row_count", 0))
     relabeled = bool(key in task_overrides and task_overrides[key])
     trim = trims.get(key)
@@ -303,29 +337,38 @@ def _summarize_kept_episode(
     trimmed_ep = 0
     trimmed_frames = 0
     is_short = False
+    t_in_eff = max(0, min(n_frames - 1, int(trim[0]))) if (trim and n_frames > 0) else 0
+    t_out_eff = max(t_in_eff, min(n_frames - 1, int(trim[1]))) if (trim and n_frames > 0) else max(0, n_frames - 1)
     if segs:
         split_count = len(segs)
-        kept_len = sum(s["end"] - s["start"] + 1 for s in segs)
+        ranges = [(int(s["start"]), int(s["end"])) for s in segs]
+        kept_len = sum(b - a + 1 for a, b in ranges)
         cut = max(0, n_frames - kept_len)
         if cut > 0:
             trimmed_ep, trimmed_frames = 1, cut
-        is_short = any((s["end"] - s["start"] + 1) < min_frames_warn for s in segs)
-        eff_out = max(s["end"] for s in segs)
+        eff_out = max(b for _, b in ranges)
     else:
         split_count = 1
-        if trim and n_frames > 0:
-            t_in = max(0, min(n_frames - 1, int(trim[0])))
-            t_out = max(t_in, min(n_frames - 1, int(trim[1])))
-            kept_len = t_out - t_in + 1
-            cut = max(0, n_frames - kept_len)
-            if cut > 0:
-                trimmed_ep, trimmed_frames = 1, cut
-            is_short = kept_len < min_frames_warn
-            eff_out = t_out
-        else:
-            kept_len = n_frames
-            is_short = n_frames < min_frames_warn
-            eff_out = max(0, n_frames - 1)
+        ranges = [(t_in_eff, t_out_eff)] if n_frames > 0 else []
+        kept_len = (t_out_eff - t_in_eff + 1) if n_frames > 0 else 0
+        cut = max(0, n_frames - kept_len)
+        if trim and cut > 0:
+            trimmed_ep, trimmed_frames = 1, cut
+        eff_out = t_out_eff
+
+    noop_pruned = 0
+    if bool(prune_noops_map.get(key)) and kept_len > 1:
+        noop_pruned = _count_pruned_noop_frames(ep.get("metrics") or {}, ranges, t_in_eff, t_out_eff, kept_len)
+        kept_len = max(1, kept_len - noop_pruned)
+
+    if segs:
+        ep_metrics = ep.get("metrics") or {}
+        is_short = any(
+            ((b - a + 1) - (_count_pruned_noop_frames(ep_metrics, [(a, b)], t_in_eff, t_out_eff, b - a + 1) if bool(prune_noops_map.get(key)) else 0)) < min_frames_warn
+            for a, b in ranges
+        )
+    else:
+        is_short = kept_len < min_frames_warn
 
     min_sf = episode_min_stream_frames(ep)
     ep_repairs = spike_repairs_map.get(key) or []
@@ -340,6 +383,8 @@ def _summarize_kept_episode(
         "split_count": split_count,
         "trimmed_ep": trimmed_ep,
         "trimmed_frames": trimmed_frames,
+        "noop_pruned_ep": int(noop_pruned > 0),
+        "noop_pruned_frames": noop_pruned,
         "is_short": is_short,
         "kept_len": kept_len,
         "tail_unaligned": int(min_sf is not None and eff_out >= min_sf),
@@ -369,6 +414,7 @@ def compute_before_after_summary(
     hard_errors_before = sum(1 for ep in episodes if ep.get("grade") == "error")
 
     kept_eps = exported_episodes_split = trimmed_episodes = trimmed_frames = 0
+    noop_pruned_episodes = noop_pruned_frames = 0
     repaired_spike_episodes = repaired_spike_count = tail_mismatch_unaligned = 0
     lag_aligned_episodes = smoothed_episodes = 0
     relabeled_episodes = segmented_episodes = subtask_segments_total = 0
@@ -396,6 +442,8 @@ def compute_before_after_summary(
         exported_episodes_split += st["split_count"]
         trimmed_episodes += st["trimmed_ep"]
         trimmed_frames += st["trimmed_frames"]
+        noop_pruned_episodes += st["noop_pruned_ep"]
+        noop_pruned_frames += st["noop_pruned_frames"]
         if st["is_short"]:
             short_episodes_count += 1
             short_episode_indices.append(ep_idx)
@@ -431,6 +479,8 @@ def compute_before_after_summary(
         "dropped_indices": dropped_sorted,
         "trimmed_episodes": trimmed_episodes,
         "trimmed_frames": trimmed_frames,
+        "noop_pruned_episodes": noop_pruned_episodes,
+        "noop_pruned_frames": noop_pruned_frames,
         "repaired_spike_episodes": repaired_spike_episodes,
         "repaired_spike_count": repaired_spike_count,
         "lag_aligned_episodes": lag_aligned_episodes,

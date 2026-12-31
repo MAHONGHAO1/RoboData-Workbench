@@ -140,6 +140,54 @@ def test_physics_qc_stall_limit_clipping_and_sparc():
     assert phys["saturation"]["flagged"] is False
 
 
+def test_physics_qc_parked_joint_offset_and_compliant_gripper_no_fp_while_real_jam_caught():
+    """Parked joints with tiny calibration offsets & compliant grasp contact must not FP, while real arm jams still trigger."""
+    n = 180
+    t = np.linspace(0.0, 2.0 * np.pi, n, dtype=np.float64)
+    names_6 = ["shoulder_pan.pos", "shoulder_lift.pos", "elbow_flex.pos", "wrist_flex.pos", "wrist_roll.pos", "gripper.pos"]
+
+    # 1. Degree-scaled arm: wrist_flex moves 80 deg, while parked shoulder_lift/wrist_roll drift 0.25 deg with 0.40 deg steady offset
+    s6 = np.zeros((n, 6), dtype=np.float64)
+    s6[:, 0] = 0.3 * np.sin(t)
+    s6[:, 1] = 0.20 * np.sin(t)  # parked (< 1% of active arm range)
+    s6[:, 2] = 0.15 * np.cos(t)
+    s6[:, 3] = 40.0 * np.sin(t)  # active 80 deg span
+    s6[:, 4] = 0.10 * np.sin(t)  # parked (< 0.5% of active arm range)
+    s6[:, 5] = np.clip(50.0 * np.sin(t), 0.0, 50.0)
+    a6 = s6.copy()
+    a6[:, 1] += 0.40  # steady 0.40 deg calibration offset (> 100% of its tiny 0.40 deg parked span)
+    a6[:, 4] += 0.35  # steady 0.35 deg offset above max (formerly triggered empirical_clipping & stall)
+    a6[60:120, 5] = s6[60:120, 5] + 22.0  # compliant gripper holding a rigid object
+
+    lag_parked = detect_state_action_lag_and_stall(s6, a6, 30.0, feature_names=names_6)
+    sat_parked = detect_joint_limit_saturation(s6, a6, 30.0, feature_names=names_6, robot_profile_spec="auto")
+    assert lag_parked["stall_flagged"] is False
+    assert sat_parked["flagged"] is False
+
+    # 2. Bimanual 14-DoF arm: parked left arm (0.02 deg span, 0.011 deg offset) + active right arm (100 deg) + compliant gripper
+    names_14 = [
+        "left_shoulder_pan.pos", "left_shoulder_lift.pos", "left_elbow_flex.pos", "left_wrist_flex.pos",
+        "left_wrist_yaw.pos", "left_wrist_roll.pos", "left_gripper.pos",
+        "right_shoulder_pan.pos", "right_shoulder_lift.pos", "right_elbow_flex.pos", "right_wrist_flex.pos",
+        "right_wrist_yaw.pos", "right_wrist_roll.pos", "right_gripper.pos",
+    ]
+    s14 = np.zeros((n, 14), dtype=np.float64)
+    s14[:, 1] = 0.011 * np.sin(t)
+    s14[:, 7:13] = 50.0 * np.sin(t[:, None] + np.arange(6) * 0.4)
+    s14[:, 13] = np.where(t > 2.5, 0.0, 260.0)
+    a14 = s14.copy()
+    a14[:, :6] += 0.011  # tiny 0.011 deg parked-arm offset
+    a14[70:140, 13] = s14[70:140, 13] - 120.0  # compliant gripper grasp force
+    assert detect_state_action_lag_and_stall(s14, a14, 30.0, feature_names=names_14)["stall_flagged"] is False
+    assert detect_joint_limit_saturation(s14, a14, 30.0, feature_names=names_14)["flagged"] is False
+
+    # 3. Positive control: a real arm jam on a stationary joint with large (+30 deg) command divergence MUST still flag stall
+    s_jam, a_jam = s6.copy(), s6.copy()
+    s_jam[50:90, :] = s_jam[50, :]
+    a_jam[50:90, 0] = s_jam[50, 0] + 30.0
+    assert detect_state_action_lag_and_stall(s_jam, a_jam, 30.0, feature_names=names_6)["stall_flagged"] is True
+
+
 def _make_textured_gray(h: int = 180, w: int = 320, seed: int = 0) -> np.ndarray:
     rng = np.random.default_rng(seed)
     yy, xx = np.mgrid[0:h, 0:w]

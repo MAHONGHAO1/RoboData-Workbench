@@ -30,6 +30,7 @@ from .export_pipeline import (
 from .exporter_meta import (
     build_episode_relative_timestamps,
     cleanup_failed_export_dir,
+    has_active_noop_pruning,
     plan_kept_export_segments,
     validate_export_args_and_paths,
     validate_plan_dimensions_and_media,
@@ -384,6 +385,17 @@ def export_clean_lerobot_v3(
         session_meta, output_dir, mode=mode, subtask_mode=subtask_mode,
         resolved_accel=resolved_accel, val_ratio=val_ratio,
     )
+    if has_active_noop_pruning(episodes_summary, recipe):
+        from .exporters_extra import export_dataset_multiformat
+
+        return export_dataset_multiformat(
+            source_root=source_root, output_dir=target, session_meta=session_meta,
+            episodes_summary=episodes_summary, episodes_data=episodes_data, recipe=recipe,
+            export_format="lerobot_v3", mode="physical", subtask_mode=subtask_mode,
+            min_frames=min_frames, skip_short=skip_short, val_ratio=val_ratio,
+            accel_mode=accel_mode, video_preset=video_preset, video_crf=video_crf,
+            transforms=None, auto_save_html=auto_save_html, progress_cb=progress_cb,
+        )
 
     started = time.perf_counter()
     info = session_meta["info"]

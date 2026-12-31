@@ -3,6 +3,7 @@ import { studioApi } from '../api';
 import type {
   ExportResponse,
   FormatProbe,
+  LanguageQcSummary,
   StudioSessionSnapshot,
   StudioSettings,
   StudioSettingsResponse,
@@ -58,6 +59,8 @@ interface StudioModalsHostProps {
   onToggleTheme: () => void;
   onOpenDataset: (payload: Parameters<typeof studioApi.open>[0]) => Promise<void>;
   onBatchRelabel: (payload: { task_text?: string; find_text?: string; replace_text?: string }) => Promise<void>;
+  languageQc?: LanguageQcSummary | null;
+  onUnifyPhrasings?: () => Promise<void>;
   onExportComplete: (res: ExportResponse, sourceSessionId: string) => void;
   onExportingChange?: (active: boolean) => void;
   onMergingChange?: (active: boolean) => void;
@@ -104,6 +107,8 @@ export function StudioModalsHost({
   onToggleTheme,
   onOpenDataset,
   onBatchRelabel,
+  languageQc,
+  onUnifyPhrasings,
   onExportComplete,
   onExportingChange,
   onMergingChange,
@@ -178,7 +183,9 @@ export function StudioModalsHost({
             open={relabelModal}
             onOpenChange={setRelabelModal}
             keptCount={session.summary.episodes_after}
+            languageQc={languageQc}
             onApply={onBatchRelabel}
+            onUnifyPhrasings={onUnifyPhrasings}
           />
         )}
 

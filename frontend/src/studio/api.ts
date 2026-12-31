@@ -36,6 +36,7 @@ import type {
   TransformSpec,
   VlmAutoSegmentResponse,
   VlmSearchResponse,
+  VlmTaskConflictResponse,
   VlmTestResponse,
   VlmTriageResponse,
 } from './types';
@@ -276,6 +277,7 @@ export const studioApi = {
       spike_repairs?: Record<string, SpikeRepairEntry[] | null>;
       lag_shifts?: Record<string, number | null>;
       smooth_configs?: Record<string, SmoothConfig | null>;
+      prune_noops?: Record<string, boolean | null>;
     },
   ) =>
     requestJson<{ recipe: StudioRecipe; summary: BeforeAfterSummary }>(
@@ -298,6 +300,9 @@ export const studioApi = {
         | 'adopt_lag_alignments'
         | 'smooth_high_jerk'
         | 'apply_diversity_dedup'
+        | 'adopt_noop_pruning'
+        | 'clear_noop_pruning'
+        | 'unify_task_phrasings'
         | 'relabel_tasks'
         | 'reset_all';
       score_threshold?: number;
@@ -350,7 +355,9 @@ export const studioApi = {
             payload.transforms.resize_width != null ||
             payload.transforms.resize_height != null ||
             (payload.transforms.unit_convert && payload.transforms.unit_convert !== 'none') ||
-            (payload.transforms.action_mode && payload.transforms.action_mode !== 'keep')),
+            (payload.transforms.action_mode && payload.transforms.action_mode !== 'keep') ||
+            (payload.transforms.image_orientation && payload.transforms.image_orientation !== 'none') ||
+            Boolean(payload.transforms.camera_orientations && Object.values(payload.transforms.camera_orientations).some((v) => v && v !== 'none'))),
       );
     const endpoint = useAdvanced
       ? `/api/studio/sessions/${encodeURIComponent(sessionId)}/export-advanced`
@@ -459,6 +466,12 @@ export const studioApi = {
       method: 'POST',
       body: JSON.stringify({ query, limit }),
     }),
+
+  vlmCheckTaskConflict: (sessionId: string, episodeIndex: number, camera?: string | null) =>
+    requestJson<VlmTaskConflictResponse>(
+      `/api/studio/sessions/${encodeURIComponent(sessionId)}/vlm/task-conflict`,
+      { method: 'POST', body: JSON.stringify({ episode_index: episodeIndex, camera: camera ?? null }) },
+    ),
 
   probeMerge: (sources: string[]) =>
     requestJson<MergeProbeResponse>('/api/studio/merge/probe', {

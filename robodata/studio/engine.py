@@ -444,6 +444,7 @@ class StudioManager:
         spike_repairs: dict[str, list[dict[str, Any]] | None] | None = None,
         lag_shifts: dict[str, int | None] | None = None,
         smooth_configs: dict[str, dict[str, Any] | None] | None = None,
+        prune_noops: dict[str, bool | None] | None = None,
     ) -> dict[str, Any]:
         return apply_curation_mutation(
             self.get_session(session_id),
@@ -455,6 +456,7 @@ class StudioManager:
             spike_repairs=spike_repairs,
             lag_shifts=lag_shifts,
             smooth_configs=smooth_configs,
+            prune_noops=prune_noops,
         )
 
     def batch_action(
@@ -463,6 +465,7 @@ class StudioManager:
         *,
         action: str,
         score_threshold: int = 60,
+        keep_ratio: float | None = None,
         task_text: str | None = None,
         find_text: str | None = None,
         replace_text: str | None = None,
@@ -473,6 +476,7 @@ class StudioManager:
             recipe_cache_root=self._recipe_cache_root,
             action=action,
             score_threshold=score_threshold,
+            keep_ratio=keep_ratio,
             task_text=task_text,
             find_text=find_text,
             replace_text=replace_text,
