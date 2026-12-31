@@ -213,7 +213,7 @@ def _scan_single_lerobot_shard(
             idle_trim_sensitivity=idle_trim_sensitivity,
             robot_profile=robot_profile,
         )
-        task_text = _extract_task_text(metadata, ep_meta_entry)
+        task_text = _extract_task_text(metadata, ep_meta_entry, ep_cols.get("task_index"))
         cpaths = ep_cam_paths[ep_idx]
         cmeta = {cam: header_cache[cpaths[cam]] for cam in cameras}
         for cam, meta in cmeta.items():

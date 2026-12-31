@@ -106,7 +106,11 @@ def _extract_feature_names(info: dict[str, Any]) -> list[str]:
     return []
 
 
-def _extract_task_text(metadata: dict[str, Any], ep_entry: dict[str, Any]) -> str:
+def _extract_task_text(
+    metadata: dict[str, Any],
+    ep_entry: dict[str, Any],
+    ep_task_indices: Any = None,
+) -> str:
     tasks = ep_entry.get("tasks")
     if isinstance(tasks, str) and tasks.strip():
         return tasks.strip()
@@ -124,6 +128,17 @@ def _extract_task_text(metadata: dict[str, Any], ep_entry: dict[str, Any]) -> st
             return str(metadata["tasks"][int(task_idx)]["task"])
         except (KeyError, IndexError, TypeError, ValueError):
             pass
+    if ep_task_indices is not None and len(ep_task_indices) > 0:
+        tasks_map = metadata.get("tasks") or {}
+        for raw_idx in ep_task_indices:
+            try:
+                as_float = float(raw_idx)
+                if np.isfinite(as_float) and int(as_float) == as_float:
+                    t_obj = tasks_map.get(int(as_float))
+                    if isinstance(t_obj, dict) and t_obj.get("task"):
+                        return str(t_obj["task"])
+            except (TypeError, ValueError):
+                continue
     return "Robot Demonstration"
 
 

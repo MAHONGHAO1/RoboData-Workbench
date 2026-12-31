@@ -136,3 +136,27 @@ def test_multicamera_missing_and_time_mapping_failures_are_reported_per_camera(t
     issues = report["episodes"][0]["issues"]
     assert any(issue["rule"] == "video_frame_count" and issue["evidence"].get("camera") == cameras[1]
                for issue in issues)
+
+
+def test_studio_resolves_v3_task_from_data_task_index_when_episodes_parquet_omits_tasks(tmp_path):
+    """Official HF LeRobot v3.0 datasets like lerobot/libero omit `tasks` from meta/episodes/*.parquet."""
+    from robodata.studio.engine import StudioManager
+
+    v3_fixture(tmp_path)
+    pd.DataFrame({"task_index": [0, 1]}, index=["Put bowl on plate", "Open top drawer"]).to_parquet(
+        tmp_path / "meta/tasks.parquet"
+    )
+    ep_path = tmp_path / "meta/episodes/chunk-000/file-000.parquet"
+    ep_df = pd.read_parquet(ep_path).drop(columns=["tasks"])
+    ep_df.to_parquet(ep_path, index=False)
+
+    data_path = tmp_path / "data/chunk-002/file-005.parquet"
+    data_df = pd.read_parquet(data_path)
+    data_df.loc[data_df["episode_index"] == 1, "task_index"] = 1
+    data_df.to_parquet(data_path, index=False)
+
+    mgr = StudioManager(recipe_cache_root=tmp_path / "_cache")
+    sess = mgr.open_dataset(kind="local", path=str(tmp_path), start_deep_scan=False, ignore_sidecar=True)
+    assert sess.episodes[0]["task"] == "Put bowl on plate"
+    assert sess.episodes[1]["task"] == "Open top drawer"
+    assert sess.episodes[2]["task"] == "Put bowl on plate"
