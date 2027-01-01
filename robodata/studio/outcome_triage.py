@@ -17,11 +17,33 @@ from typing import Any
 
 import numpy as np
 
-from .channel_semantics import fast_percentiles_pair
+from .channel_semantics import classify_channels, fast_percentiles_pair
 from .signal_remedies import apply_all_signal_remedies
 
 
 _GRIPPER_TOKENS = ("gripper", "finger", "jaw", "claw", "hand", "pinch")
+_ROT_OR_AUX_TOKENS = ("ori", "rot", "roll", "pitch", "yaw", "rx", "ry", "rz", "qx", "qy", "qz", "qw", "quat", "vel", "acc", "force", "torque", "effort")
+_POS_TOKENS = ("ee_x", "ee_y", "ee_z", "eef_x", "eef_y", "eef_z", "pos_x", "pos_y", "pos_z", "tcp_x", "tcp_y", "tcp_z", "x", "y", "z")
+
+
+def _select_terminal_pose_dims(feature_names: list[str], n_dims: int, s64: np.ndarray) -> tuple[list[int], bool]:
+    """Select scale-clean pose dimensions; returns (dims, is_isotropic_cartesian)."""
+    if n_dims <= 0:
+        return [], False
+    sem = classify_channels(s64, feature_names)
+    skip = set(sem.get("discrete_dims") or ()) | set(sem.get("quat_dims") or ()) | set(detect_gripper_channel_indices(feature_names, n_dims))
+    names = [str(feature_names[i]).lower() if i < len(feature_names) else "" for i in range(n_dims)]
+    pos_dims = [
+        i for i in range(n_dims)
+        if i not in skip
+        and names[i]
+        and not any(rt in names[i] for rt in _ROT_OR_AUX_TOKENS)
+        and (names[i] in _POS_TOKENS or any(names[i].endswith(f"_{t}") or names[i].endswith(f".{t}") for t in ("x", "y", "z")) or "pos" in names[i])
+    ]
+    if len(pos_dims) >= 2:
+        return pos_dims, True
+    arm_dims = [i for i in range(n_dims) if i not in skip]
+    return (arm_dims if arm_dims else list(range(n_dims))), False
 
 _REASON_LABELS: dict[str, tuple[str, str]] = {
     "aborted_short": ("时长异常短促（疑似中途放弃重录）", "Aborted early (<38% of task median duration)"),
@@ -167,29 +189,46 @@ def _build_episode_kinematic_record(
                 grip_ptp = aptp
                 grip_series[-1] = acol
 
-    diffs = s64[1:] - s64[:-1]
+    pose_dims, is_iso_pos = _select_terminal_pose_dims(feature_names, s_dim, s64)
+    pose_mat = s64[:, pose_dims]
+    p5, p95 = fast_percentiles_pair(pose_mat, 5.0, 95.0)
+    pose_span = np.maximum(p95 - p5, (pose_mat.max(axis=0) - pose_mat.min(axis=0)) * 0.25)
+    diffs = pose_mat[1:] - pose_mat[:-1]
     path_len = float(np.sum(np.linalg.norm(diffs, axis=1)))
-    terminal_pose = s64[-min(3, n_f) :].mean(axis=0)
+    terminal_pose = pose_mat[-min(3, n_f) :].mean(axis=0)
     return task, {
         "episode_index": ep_idx,
         "task": task,
         "n_frames": n_f,
         "duration_s": n_f / safe_fps,
         "valid_kinematics": True,
-        "s_dim": s_dim,
+        "s_dim": len(pose_dims),
+        "is_iso_pos": is_iso_pos,
         "grip_ptp": grip_ptp,
         "grip_series": grip_series,
         "path_len": path_len,
+        "pose_span": pose_span,
+        "pose_mat": pose_mat,
         "terminal_pose": terminal_pose,
     }
 
 
 def _compute_terminal_consensus(valid_group: list[dict[str, Any]]) -> dict[str, Any]:
-    """Local k-NN terminal-pose consensus supporting multi-modal (e.g. multi-bin) tasks."""
+    """Scale-normalized local k-NN terminal-pose consensus supporting multi-modal (e.g. multi-bin) tasks."""
     n = len(valid_group)
     if n < 4 or len({r["s_dim"] for r in valid_group}) != 1:
         return {"tight": False, "term_dists": {}, "med_dist": 0.0, "mad_dist": 0.0, "med_path": 0.0}
-    term_mat = np.vstack([r["terminal_pose"] for r in valid_group])
+    raw_span = np.median(np.vstack([r["pose_span"] for r in valid_group]), axis=0)
+    max_s = max(float(np.max(raw_span)), 1e-3)
+    if all(bool(r.get("is_iso_pos")) for r in valid_group):
+        cohort_span = np.full_like(raw_span, max_s, dtype=np.float64)
+    else:
+        cohort_span = np.maximum(raw_span, max(1e-3, 0.15 * max_s))
+    term_mat = np.vstack([r["terminal_pose"] / cohort_span for r in valid_group])
+    norm_paths = [
+        float(np.sum(np.linalg.norm(np.diff(r["pose_mat"] / cohort_span, axis=0), axis=1)))
+        for r in valid_group
+    ]
     # Cap reference pool for O(n) memory on huge cohorts while preserving exact distances on <= 512 eps
     if n <= 512:
         ref_mat = term_mat
@@ -212,8 +251,8 @@ def _compute_terminal_consensus(valid_group: list[dict[str, Any]]) -> dict[str, 
 
     med_dist = float(np.median(dists_arr))
     mad_dist = float(np.median(np.abs(dists_arr - med_dist)))
-    med_path = float(np.median([r["path_len"] for r in valid_group]))
-    tight = med_path > 0.15 and (med_dist / med_path) < 0.32
+    med_path = float(np.median(norm_paths))
+    tight = med_path > 0.15 and (med_dist / med_path) < 0.30
     term_dists = (
         {r["episode_index"]: float(d_val) for r, d_val in zip(valid_group, dists_arr.tolist())}
         if tight

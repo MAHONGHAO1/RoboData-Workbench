@@ -18,9 +18,27 @@ from .dataset_toxicity import _GRID_SIZE, _active_continuous_dims, _pick_2d_proj
 from .physics_qc import compute_sparc_and_ldj
 
 _GRIPPER_TOKENS = ("gripper", "finger", "jaw", "claw", "hand", "pinch")
+_ROT_OR_AUX_TOKENS = ("ori", "rot", "roll", "pitch", "yaw", "rx", "ry", "rz", "qx", "qy", "qz", "qw", "quat", "vel", "acc", "force", "torque", "effort")
+_POS_TOKENS = ("ee_x", "ee_y", "ee_z", "eef_x", "eef_y", "eef_z", "pos_x", "pos_y", "pos_z", "tcp_x", "tcp_y", "tcp_z", "x", "y", "z")
 _DELTA_SKIP_RULES = frozenset({
     "high_action_jerk", "state_action_lag", "action_tracking_stall", "joint_limit_saturation",
 })
+
+
+def _select_translation_subdims(s_dims: list[int], feature_names: list[str] | None, common_d: int) -> tuple[list[int], bool]:
+    """Return (local_indices, is_isotropic_cartesian) inside `pos[:, :common_d]`."""
+    if not feature_names or not s_dims or common_d <= 0:
+        return list(range(common_d)), False
+    local_pos: list[int] = []
+    for loc_i, orig_d in enumerate(s_dims[:common_d]):
+        if orig_d >= len(feature_names):
+            continue
+        nm = str(feature_names[orig_d]).lower()
+        if any(rt in nm for rt in _ROT_OR_AUX_TOKENS):
+            continue
+        if nm in _POS_TOKENS or any(nm.endswith(f"_{t}") or nm.endswith(f".{t}") for t in ("x", "y", "z")) or "pos" in nm:
+            local_pos.append(loc_i)
+    return (local_pos, True) if len(local_pos) >= 2 else (list(range(common_d)), False)
 
 
 def _robust_zscores(values: np.ndarray, *, min_scale: float) -> np.ndarray:
@@ -138,7 +156,7 @@ def _extract_episode_kinematics(
             pos = cov_mat = np.vstack([np.zeros((1, a_sub.shape[1]), dtype=np.float64), np.cumsum(a_sub, axis=0)])
         else:
             pos, vel, cov_mat = a_sub, np.diff(a_sub, axis=0), a.astype(np.float64, copy=False)
-    return {"space": space, "s": s, "a": a, "pos": pos, "vel": vel, "cov_mat": cov_mat, "trimmed": bool(trim)}
+    return {"space": space, "s": s, "a": a, "pos": pos, "vel": vel, "cov_mat": cov_mat, "pos_dims": s_dims if (s is not None and s_dims and s.shape[0] >= 4) else a_dims, "trimmed": bool(trim)}
 
 
 def _compute_cell_footprints(cov_mats: list[tuple[int, np.ndarray]], feature_names: list[str] | None) -> tuple[dict[int, list[int]], str]:
@@ -205,25 +223,52 @@ def _measure_task_cohort_kinematics(
     for ep in group:
         idx, kin = int(ep["episode_index"]), kin_map[int(ep["episode_index"])]
         if idx not in speeds_by_ep or common_d <= 0:
-            recs[idx] = {"valid": False, "hes": 0.0, "arc": 1.0, "tort": 1.0, "dur": float(max(1, int(ep.get("row_count") or 1))), "sparc": None, "ldj": None, "path_excess_ratio": 1.0, "z_hes": 0.0, "z_path": 0.0, "smoothness_z": 0.0}
+            recs[idx] = {"valid": False, "hes": 0.0, "arc": 1.0, "tort": 1.0, "dur": float(max(1, int(ep.get("row_count") or 1))), "sparc": None, "ldj": None, "path_excess_ratio": 1.0, "z_hes": 0.0, "z_path": 0.0, "z_dur": 0.0, "z_term": 0.0, "smoothness_z": 0.0}
             continue
         sp, pos_n = speeds_by_ep[idx], kin["pos"][:, :common_d] / cohort_span
         arc = float(np.sum(sp))
         exc = max(float(np.linalg.norm(pos_n[-1] - pos_n[0])), float(np.max(np.linalg.norm(pos_n - pos_n[0], axis=1)))) / math.sqrt(common_d)
         src = (ep.get("metrics") or {}) if all_cached_pos else compute_sparc_and_ldj(kin["pos"], fps)
-        recs[idx] = {"valid": True, "hes": _sustained_pause_fraction(sp, _extract_gripper_mask(kin["s"], kin["a"], feature_names, fps, sp.size), v_ref, fps), "arc": arc, "tort": arc / max(exc, 0.15), "dur": float(sp.size), "sparc": _fopt(src.get("sparc_score")), "ldj": _fopt(src.get("ldj_score"))}
+        recs[idx] = {"valid": True, "hes": _sustained_pause_fraction(sp, _extract_gripper_mask(kin["s"], kin["a"], feature_names, fps, sp.size), v_ref, fps), "arc": arc, "tort": arc / max(exc, 0.15), "dur": float(sp.size), "sparc": _fopt(src.get("sparc_score")), "ldj": _fopt(src.get("ldj_score")), "z_dur": 0.0, "z_term": 0.0}
 
     if valid_ids:
         med_arc, med_tort, med_dur = max(float(np.median([recs[i]["arc"] for i in valid_ids])), 1e-4), max(float(np.median([recs[i]["tort"] for i in valid_ids])), 1e-4), max(float(np.median([recs[i]["dur"] for i in valid_ids])), 1.0)
         path_arr = np.asarray([0.35 * (recs[i]["arc"] / med_arc) + 0.25 * (recs[i]["tort"] / med_tort) + 0.40 * (recs[i]["dur"] / med_dur) for i in valid_ids])
-        z_hes, z_path = _robust_zscores(np.asarray([recs[i]["hes"] for i in valid_ids]), min_scale=0.08), _robust_zscores(np.log(np.maximum(path_arr, 0.1)), min_scale=0.15)
+        dur_arr = np.asarray([recs[i]["dur"] / med_dur for i in valid_ids])
+        z_hes = _robust_zscores(np.asarray([recs[i]["hes"] for i in valid_ids]), min_scale=0.08)
+        z_path = _robust_zscores(np.log(np.maximum(path_arr, 0.1)), min_scale=0.15)
+        z_dur = _robust_zscores(np.log(np.maximum(dur_arr, 0.1)), min_scale=0.15)
+        z_term_map: dict[int, float] = {i: 0.0 for i in valid_ids}
+        if len(valid_ids) >= 12:
+            sub_dims, is_iso_pos = _select_translation_subdims(kin_map[valid_ids[0]].get("pos_dims") or [], feature_names, common_d)
+            raw_sub_span = cohort_span[sub_dims]
+            max_sub = max(float(np.max(raw_sub_span)), 1e-4)
+            sub_scale = np.full_like(raw_sub_span, max_sub) if is_iso_pos else np.maximum(raw_sub_span, max(1e-4, 0.15 * max_sub))
+            term_mat = np.vstack([np.mean(kin_map[i]["pos"][-min(3, kin_map[i]["pos"].shape[0]) :, sub_dims], axis=0) / sub_scale for i in valid_ids])
+            pose_arcs = [float(np.sum(np.linalg.norm(np.diff(kin_map[i]["pos"][:, sub_dims] / sub_scale, axis=0), axis=1))) for i in valid_ids]
+            med_pose_arc = float(np.median(pose_arcs))
+            ref_n = len(valid_ids)
+            ref_mat = term_mat if ref_n <= 512 else term_mat[:: max(1, ref_n // 512)]
+            same_pool = ref_n <= 512
+            k_nn = min(5, max(2, ref_mat.shape[0] // 10), ref_mat.shape[0] - (1 if same_pool else 0))
+            if k_nn >= 1 and med_pose_arc > 0.15:
+                mu_t = term_mat.mean(axis=0, keepdims=True)
+                tc, rc = term_mat - mu_t, (term_mat - mu_t) if same_pool else (ref_mat - mu_t)
+                dmat = np.sqrt(np.maximum(0.0, np.sum(tc * tc, axis=1, keepdims=True) + np.sum(rc * rc, axis=1, keepdims=True).T - 2.0 * (tc @ rc.T)))
+                if same_pool:
+                    np.fill_diagonal(dmat, np.inf)
+                knn_d = np.median(np.partition(dmat, k_nn - 1, axis=1)[:, :k_nn], axis=1)
+                med_knn = float(np.median(knn_d))
+                if (med_knn / med_pose_arc) < 0.18:
+                    zt = _robust_zscores(np.log1p(knn_d / max(med_knn, 1e-4)), min_scale=0.18)
+                    z_term_map = dict(zip(valid_ids, zt.tolist()))
         sp_ids, ld_ids = [i for i in valid_ids if recs[i]["sparc"] is not None], [i for i in valid_ids if recs[i]["ldj"] is not None]
         z_sp = dict(zip(sp_ids, _robust_zscores(np.asarray([recs[i]["sparc"] for i in sp_ids]), min_scale=0.5).tolist())) if sp_ids else {}
         z_ld = dict(zip(ld_ids, _robust_zscores(np.asarray([recs[i]["ldj"] for i in ld_ids]), min_scale=1.5).tolist())) if ld_ids else {}
         for k, ep_i in enumerate(valid_ids):
             zs, zl = z_sp.get(ep_i), z_ld.get(ep_i)
             sm_z = (0.5 * (zs + zl)) if (zs is not None and zl is not None) else (zs if zs is not None else (zl or 0.0))
-            recs[ep_i].update({"path_excess_ratio": float(path_arr[k]), "z_hes": float(z_hes[k]), "z_path": float(z_path[k]), "smoothness_z": float(sm_z)})
+            recs[ep_i].update({"path_excess_ratio": float(path_arr[k]), "z_hes": float(z_hes[k]), "z_path": float(z_path[k]), "z_dur": float(z_dur[k]), "z_term": float(z_term_map.get(ep_i, 0.0)), "smoothness_z": float(sm_z)})
     return recs
 
 
@@ -254,7 +299,10 @@ def _greedy_cpcc_select(
     for i in ep_ids:
         for cell in footprints.get(i, ()):
             cell_freq[cell] = cell_freq.get(cell, 0) + 1
-    cell_w = {c: 3.6 * math.exp(-6.0 * (cnt - 1) / float(max(1, n - 1))) for c, cnt in cell_freq.items()}
+    cell_w = {
+        c: (0.45 if (n >= 16 and cnt == 1) else 1.0) * 3.6 * math.exp(-6.0 * (cnt - 1) / float(max(1, n - 1)))
+        for c, cnt in cell_freq.items()
+    }
     selected, covered, remaining, ordered = set(), set(), set(ep_ids), []
     for rank in range(1, n + 1):
         best_key, best_rec = None, None
@@ -278,9 +326,12 @@ def _build_episode_reasons(
     *, recommended_action: str, coverage_bonus: float,
 ) -> tuple[list[str], str, str]:
     hes, path_r, sm_z, culp = float(rec["hes"]), float(rec["path_excess_ratio"]), float(rec["smoothness_z"]), float(rec["conflict_culpability"])
+    z_term, z_dur = float(rec.get("z_term") or 0.0), float(rec.get("z_dur") or 0.0)
     rules = [
         (hes >= 0.18 or float(rec["z_hes"]) >= 1.1, "high_mid_hesitation", f"轨中犹豫停顿 {round(hes * 100)}%", f"Mid-trajectory hesitation {round(hes * 100)}%"),
         (path_r >= 1.30 or float(rec["z_path"]) >= 1.1, "excessive_path", f"路径/耗时冗余 {path_r:.2f}×", f"Path/duration excess {path_r:.2f}x"),
+        (z_dur <= -1.2, "premature_short", f"轨迹偏短疑似提前中断 (z={z_dur:.2f})", f"Abnormally short duration (z={z_dur:.2f})"),
+        (z_term >= 1.3, "terminal_pose_drift", f"终点落点偏离同任务聚类 (z={z_term:.2f})", f"Terminal pose drift from peers (z={z_term:.2f})"),
         (sm_z <= -1.0, "rough_motion", f"动作平滑度偏低 (z={sm_z:.2f})", f"Low smoothness (z={sm_z:.2f})"),
         (culp >= 0.35, "action_conflict_culpable", f"多模态冲突主责 ({culp:.2f})", f"Action-conflict culpability ({culp:.2f})"),
         (triage_item is not None, "suspected_failure", str((triage_item or {}).get("summary_zh") or "疑似任务未完成"), str((triage_item or {}).get("summary_en") or "Suspected task failure")),
@@ -339,8 +390,10 @@ def _curate_task_cohort(
         ep, tr_it = ep_by_id[i], triage_by_ep.get(i)
         l12_map[i], has_err = _cohort_l12_penalty(ep, cohort_space, warn_counts, n_group)
         tr_pen = 1.6 * float(tr_it.get("confidence", 0.8)) if tr_it is not None else 0.0
-        q_hat[i] = -0.30 * recs[i]["z_hes"] - 0.45 * recs[i]["z_path"] + 0.25 * recs[i]["smoothness_z"] - l12_map[i] - tr_pen - (1.0 if (has_valid and not recs[i]["valid"]) else 0.0)
-        cov_elig[i] = 0.0 if (has_err or tr_it is not None or (has_valid and not recs[i]["valid"])) else max(0.0, min(1.0, (q_hat[i] + 1.85) / 1.15))
+        zp, zd, zt = float(recs[i]["z_path"]), float(recs[i].get("z_dur") or 0.0), float(recs[i].get("z_term") or 0.0)
+        path_term = -0.45 * max(0.0, zp) + 0.15 * min(0.8, max(0.0, -zp)) - 0.35 * max(0.0, -zd - 1.1)
+        q_hat[i] = -0.30 * recs[i]["z_hes"] + path_term - 0.55 * max(0.0, zt) + 0.25 * recs[i]["smoothness_z"] - l12_map[i] - tr_pen - (1.0 if (has_valid and not recs[i]["valid"]) else 0.0)
+        cov_elig[i] = 0.0 if (has_err or tr_it is not None or zt >= 1.8 or (has_valid and not recs[i]["valid"])) else max(0.0, min(1.0, (q_hat[i] + 1.05) / 0.85))
     culp, partners = _compute_conflict_culpability(ep_ids, q_hat, action_conflicts)
     ordered, k_keep = _greedy_cpcc_select(ep_ids, q_hat, culp, partners, footprints, cov_elig, coverage_weight=cov_w, conflict_weight=conf_w, keep_ratio=kr)
     rows, keep_ids, drop_ids = [], [], []

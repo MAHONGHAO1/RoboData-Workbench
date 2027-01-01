@@ -357,3 +357,28 @@ def test_robomimic_hdf5_end_to_end_studio_api_and_mcp(tmp_path: Path):
         assert ok_batch.json()["affected"] >= 1
     finally:
         client.post(f"/api/studio/sessions/{sid}/batch-action", json={"action": "reset_all"})
+
+
+def test_cpcc_penalizes_terminal_drift_and_short_abort_without_singleton_rescue():
+    """In a tight-goal cohort, failed terminal-drift and short-abort demos must drop, not get rescued by singleton cells."""
+    names = ["ee_x", "ee_y", "ee_z", "ee_ori_x", "ee_ori_y", "ee_ori_z", "gripper"]
+    eps: list[dict[str, Any]] = []
+    eff: dict[int, tuple[np.ndarray, np.ndarray]] = {}
+    for i in range(18):
+        s, a = _make_traj(100 + (i % 5), target_xy=(1.0 + 0.02 * (i % 4), 0.1 + 0.01 * (i % 3)), seed=600 + i)
+        eps.append({"episode_index": i, "task": "tight_goal", "row_count": len(s), "score": 100, "grade": "good"})
+        eff[i] = (s, a)
+    # Ep 18: failed terminal drift into an outlier corner cell (wandering + wrong endpoint!)
+    s_drift, a_drift = _make_traj(135, target_xy=(-0.6, -0.8), wiggle_amp=0.35, seed=618)
+    eps.append({"episode_index": 18, "task": "tight_goal", "row_count": len(s_drift), "score": 100, "grade": "good"})
+    eff[18] = (s_drift, a_drift)
+    # Ep 19: prematurely aborted short demo (55% of median duration, ends halfway!)
+    s_short, a_short = _make_traj(55, target_xy=(0.45, 0.05), seed=619)
+    eps.append({"episode_index": 19, "task": "tight_goal", "row_count": len(s_short), "score": 100, "grade": "good"})
+    eff[19] = (s_short, a_short)
+
+    res = compute_cohort_curation(eps, eff, {}, {}, {}, {}, names, fps=20.0, keep_ratio=0.90)
+    by_id = {e["episode_index"]: e for e in res["episodes"]}
+    assert set(res["recommended_drop_indices"]) == {18, 19}
+    assert "terminal_pose_drift" in by_id[18]["reasons"]
+    assert "premature_short" in by_id[19]["reasons"] or "terminal_pose_drift" in by_id[19]["reasons"]

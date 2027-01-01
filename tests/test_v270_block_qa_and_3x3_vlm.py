@@ -392,3 +392,13 @@ def test_block_qa_moving_viewpoint_white_table_no_fp_and_real_defects_preserved(
     bqa_exp = evaluate_block_qa_gate(exposed, fps=30.0, check_freeze=False)
     assert bqa_exp["has_defect"] is True
     assert "exposure_drift" in bqa_exp["defect_types"]
+
+    # 5. Moderate close-up energy dip over smooth ceramic/table (~38% energy retention, crisp edges) -> ZERO FP!
+    closeup = [g.copy() for g in frames]
+    for t in (3, 4):
+        # Smooth bright object covering ~62% of wrist view while keeping real edges in bottom strip
+        c_img = np.full((h, w), 115.0, dtype=np.float32)
+        c_img[112:, :] = frames[t][112:, :]
+        closeup[t] = c_img
+    bqa_cu = evaluate_block_qa_gate(closeup, fps=30.0, check_freeze=False)
+    assert "motion_blur" not in bqa_cu["defect_types"]

@@ -137,3 +137,31 @@ def test_multimodal_bimodal_task_triage_avoids_false_positives_and_catches_outli
     assert not (flagged & {16, 17, 18, 19})
     # Episode 20 (true off-table outlier) MUST be caught!
     assert 20 in flagged
+
+
+def test_triage_ee_pos_immune_to_axis_angle_wraparound():
+    """+-pi axis-angle orientation wraparound must not mask real 3D EE terminal-pose failures."""
+    rng = np.random.default_rng(7)
+    names = ["ee_x", "ee_y", "ee_z", "ee_ori_x", "ee_ori_y", "ee_ori_z", "gripper_0", "gripper_1"]
+    active_eps, episodes_cache = [], {}
+    n_frames = 60
+    for idx in range(20):
+        start = np.array([0.0, 0.0, 0.8], dtype=np.float32)
+        goal = np.array([0.25, -0.15, 0.55], dtype=np.float32) + rng.normal(0.0, 0.008, 3).astype(np.float32)
+        if idx == 19:
+            goal = np.array([-0.20, 0.25, 0.90], dtype=np.float32)  # failed terminal pose
+        pos = np.linspace(start, goal, n_frames).astype(np.float32)
+        # Half episodes wrap around +pi, half around -pi (huge raw Euclidean noise in orientation dims!)
+        sign = 1.0 if (idx % 2 == 0) else -1.0
+        ori = np.tile(np.array([sign * 3.10, -0.4, 0.2], dtype=np.float32), (n_frames, 1))
+        grip = np.tile(np.array([0.02, -0.02], dtype=np.float32), (n_frames, 1))
+        grip[30:] = np.array([0.0, 0.0], dtype=np.float32)
+        s = np.hstack([pos, ori, grip])
+        active_eps.append({"episode_index": idx, "task": "place_mug", "row_count": n_frames})
+        episodes_cache[idx] = {"state": s, "action": s}
+
+    res = compute_task_outcome_triage(
+        active_eps, episodes_cache, {}, {}, {}, feature_names=names, fps=20.0
+    )
+    assert 19 in set(res["suspected_episode_indices"])
+    assert not (set(res["suspected_episode_indices"]) & set(range(19)))

@@ -55,6 +55,8 @@ class BlockQAConfig:
     moving_view_mad_med: float = 6.0
     moving_view_mad_p75: float = 11.0
     moving_blur_abs_sharp_max: float = 160.0
+    moving_blur_retention_start: float = 0.42
+    moving_blur_retention_full: float = 0.22
     moving_occ_sd_ratio_max: float = 0.42
     moving_occ_sharp_max: float = 120.0
 
@@ -246,7 +248,8 @@ def _score_moving_view_blur_and_occ(
         focus_ret = top_en_sum / ref_med_topk
         blur_sc = max(
             0.0,
-            (cfg.blur_retention_start - focus_ret) / (cfg.blur_retention_start - cfg.blur_retention_full),
+            (cfg.moving_blur_retention_start - focus_ret)
+            / (cfg.moving_blur_retention_start - cfg.moving_blur_retention_full),
         )
 
     occ_sc = 0.0
