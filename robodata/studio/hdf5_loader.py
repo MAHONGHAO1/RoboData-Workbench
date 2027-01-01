@@ -435,6 +435,15 @@ def probe_hdf5(root: Path) -> dict[str, Any]:
     return _probe_standard_hdf5(root)
 
 
+def _infer_hdf5_feature_names(state_key: str, state_dim: int) -> list[str]:
+    low_sk = state_key.lower()
+    if low_sk.endswith(("ee_states", "eef_states")) and state_dim == 6:
+        return ["ee_x", "ee_y", "ee_z", "ee_ori_x", "ee_ori_y", "ee_ori_z"]
+    if low_sk.endswith(("ee_pos", "eef_pos")) and state_dim == 3:
+        return ["ee_x", "ee_y", "ee_z"]
+    return [f"dim_{i}" for i in range(state_dim)]
+
+
 def load_hdf5_dataset(
     root: Path,
     mapping: dict[str, Any],
@@ -555,7 +564,7 @@ def load_hdf5_dataset(
             progress_cb(ep_idx + 1, len(entries), file_path.name)
 
     state_dim = episodes_loaded[0]["state"].shape[1] if episodes_loaded else 0
-    feature_names = [f"dim_{i}" for i in range(state_dim)]
+    feature_names = _infer_hdf5_feature_names(state_key, state_dim)
     return {
         "format_version": "HDF5 (native)",
         "robot": f"HDF5 ({layout})",

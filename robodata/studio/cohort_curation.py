@@ -300,7 +300,7 @@ def _greedy_cpcc_select(
         for cell in footprints.get(i, ()):
             cell_freq[cell] = cell_freq.get(cell, 0) + 1
     cell_w = {
-        c: (0.45 if (n >= 16 and cnt == 1) else 1.0) * 3.6 * math.exp(-6.0 * (cnt - 1) / float(max(1, n - 1)))
+        c: (0.30 if (n >= 16 and cnt == 1) else 1.0) * 3.6 * math.exp(-6.0 * (cnt - 1) / float(max(1, n - 1)))
         for c, cnt in cell_freq.items()
     }
     selected, covered, remaining, ordered = set(), set(), set(ep_ids), []
@@ -391,9 +391,10 @@ def _curate_task_cohort(
         l12_map[i], has_err = _cohort_l12_penalty(ep, cohort_space, warn_counts, n_group)
         tr_pen = 1.6 * float(tr_it.get("confidence", 0.8)) if tr_it is not None else 0.0
         zp, zd, zt = float(recs[i]["z_path"]), float(recs[i].get("z_dur") or 0.0), float(recs[i].get("z_term") or 0.0)
-        path_term = -0.45 * max(0.0, zp) + 0.15 * min(0.8, max(0.0, -zp)) - 0.35 * max(0.0, -zd - 1.1)
-        q_hat[i] = -0.30 * recs[i]["z_hes"] + path_term - 0.55 * max(0.0, zt) + 0.25 * recs[i]["smoothness_z"] - l12_map[i] - tr_pen - (1.0 if (has_valid and not recs[i]["valid"]) else 0.0)
-        cov_elig[i] = 0.0 if (has_err or tr_it is not None or zt >= 1.8 or (has_valid and not recs[i]["valid"])) else max(0.0, min(1.0, (q_hat[i] + 1.05) / 0.85))
+        path_term = -0.45 * max(0.0, zp - 0.30) + 0.20 * min(0.9, max(0.0, -zp)) - 0.35 * max(0.0, -zd - 1.1)
+        term_pen = -0.60 * max(0.0, zt - 0.70)
+        q_hat[i] = -0.30 * max(0.0, recs[i]["z_hes"] - 0.25) + path_term + term_pen + 0.22 * recs[i]["smoothness_z"] - l12_map[i] - tr_pen - (1.0 if (has_valid and not recs[i]["valid"]) else 0.0)
+        cov_elig[i] = 0.0 if (has_err or tr_it is not None or zt >= 1.35 or (has_valid and not recs[i]["valid"])) else max(0.0, min(1.0, (q_hat[i] + 1.05) / 0.85))
     culp, partners = _compute_conflict_culpability(ep_ids, q_hat, action_conflicts)
     ordered, k_keep = _greedy_cpcc_select(ep_ids, q_hat, culp, partners, footprints, cov_elig, coverage_weight=cov_w, conflict_weight=conf_w, keep_ratio=kr)
     rows, keep_ids, drop_ids = [], [], []

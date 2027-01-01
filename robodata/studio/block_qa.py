@@ -285,6 +285,7 @@ def _score_block_qa_frames(
 
     med_mu = float(np.median(mu_global[valid_mask]))
     med_sd = float(np.median(sd_global[valid_mask]))
+    med_sh = float(np.median(sh_global[valid_mask]))
     med_hi = float(np.median(hi_ratio[valid_mask]))
     med_lo = float(np.median(lo_ratio[valid_mask]))
     med_ent = float(np.median(ent_global[valid_mask]))
@@ -375,6 +376,7 @@ def _score_block_qa_frames(
         q75_active_ret = float(q75_active_all[t])
         if (
             ref_med_active >= cfg.blur_ref_energy_min
+            and (med_sh <= 1e-4 or (float(sh_global[t]) / med_sh) < 0.55)
             and abs(s_global) < cfg.blur_max_global_shift
             and abs(luma_shift) < cfg.blur_max_luma_shift
         ):
