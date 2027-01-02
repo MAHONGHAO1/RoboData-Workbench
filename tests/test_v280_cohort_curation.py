@@ -357,3 +357,94 @@ def test_robomimic_hdf5_end_to_end_studio_api_and_mcp(tmp_path: Path):
         assert ok_batch.json()["affected"] >= 1
     finally:
         client.post(f"/api/studio/sessions/{sid}/batch-action", json={"action": "reset_all"})
+
+
+def test_cpcc_penalizes_terminal_drift_and_short_abort_without_singleton_rescue():
+    """In a tight-goal cohort, failed terminal-drift and short-abort demos must drop, not get rescued by singleton cells."""
+    names = ["ee_x", "ee_y", "ee_z", "ee_ori_x", "ee_ori_y", "ee_ori_z", "gripper"]
+    eps: list[dict[str, Any]] = []
+    eff: dict[int, tuple[np.ndarray, np.ndarray]] = {}
+    for i in range(18):
+        s, a = _make_traj(100 + (i % 5), target_xy=(1.0 + 0.02 * (i % 4), 0.1 + 0.01 * (i % 3)), seed=600 + i)
+        eps.append({"episode_index": i, "task": "tight_goal", "row_count": len(s), "score": 100, "grade": "good"})
+        eff[i] = (s, a)
+    # Ep 18: failed terminal drift into an outlier corner cell (wandering + wrong endpoint!)
+    s_drift, a_drift = _make_traj(135, target_xy=(-0.6, -0.8), wiggle_amp=0.35, seed=618)
+    eps.append({"episode_index": 18, "task": "tight_goal", "row_count": len(s_drift), "score": 100, "grade": "good"})
+    eff[18] = (s_drift, a_drift)
+    # Ep 19: prematurely aborted short demo (55% of median duration, ends halfway!)
+    s_short, a_short = _make_traj(55, target_xy=(0.45, 0.05), seed=619)
+    eps.append({"episode_index": 19, "task": "tight_goal", "row_count": len(s_short), "score": 100, "grade": "good"})
+    eff[19] = (s_short, a_short)
+
+    res = compute_cohort_curation(eps, eff, {}, {}, {}, {}, names, fps=20.0, keep_ratio=0.90)
+    by_id = {e["episode_index"]: e for e in res["episodes"]}
+    assert set(res["recommended_drop_indices"]) == {18, 19}
+    assert "terminal_pose_drift" in by_id[18]["reasons"]
+    assert "premature_short" in by_id[19]["reasons"] or "terminal_pose_drift" in by_id[19]["reasons"]
+
+
+def test_hdf5_semantic_names_gripper_safety_and_cpcc_edge_guards():
+    """Guard against ee_ori_z/joint_6 gripper FPs, axis_angle leaks, column shifts, jitter, bimodal modes, and n>512 self-mask."""
+    from robodata.studio.cohort_curation import _select_translation_subdims
+    from robodata.studio.hdf5_loader import _infer_hdf5_feature_names
+    from robodata.studio.outcome_triage import (
+        _select_terminal_pose_dims,
+        compute_task_outcome_triage,
+        detect_gripper_channel_indices,
+    )
+
+    ee_names = _infer_hdf5_feature_names("obs/ee_states", 6)
+    j_names = _infer_hdf5_feature_names("obs/joint_states", 7)
+    assert ee_names == ["ee_x", "ee_y", "ee_z", "ee_ori_x", "ee_ori_y", "ee_ori_z"]
+    assert j_names == [f"joint_{i}" for i in range(7)]
+    assert detect_gripper_channel_indices(ee_names, 6) == []
+    assert detect_gripper_channel_indices(j_names, 7) == []
+
+    rng = np.random.default_rng(7)
+    s8 = rng.normal(size=(30, 8)).astype(np.float64)
+    dims8, iso8 = _select_terminal_pose_dims(
+        ["eef.x", "eef.y", "eef.z", "eef.axis_angle.x", "eef.axis_angle.y", "eef.axis_angle.z", "gripper.left.pos", "gripper.right.pos"],
+        8,
+        s8,
+    )
+    assert (dims8, iso8) == ([0, 1, 2], True)
+    _, iso_joint = _select_terminal_pose_dims(
+        ["shoulder_pan.pos", "shoulder_lift.pos", "elbow_flex.pos", "wrist_flex.pos", "wrist_roll.pos", "gripper.pos"],
+        6,
+        s8[:, :6],
+    )
+    assert iso_joint is False
+    assert _select_translation_subdims([0, 1, 2], ["primary_x", "carry_y", "origin_z"], 3) == ([0, 1, 2], True)
+
+    # Constant ee_z + 0.5% endpoint jitter + valid 3-ep minor mode + steady-yaw 6D ee_states
+    eps: list[dict[str, Any]] = []
+    cache: dict[int, dict[str, np.ndarray]] = {}
+    eff: dict[int, tuple[np.ndarray, np.ndarray]] = {}
+    for i in range(50):
+        goal = np.array([0.5 + (0.005 if i in (1, 2) else 0.0), 0.2, 0.7]) if i < 47 else np.array([-0.4, -0.3, 0.7])
+        pos = np.linspace([0.0, 0.0, 0.7 if i == 14 else 0.3], goal, 60)
+        yaw = np.linspace(0.0, 0.02 if i in (3, 4) else 0.8, 60)
+        ori = np.column_stack([np.full(60, 3.1), np.zeros(60), yaw])
+        s = np.hstack([pos, ori]).astype(np.float32)
+        a = s.copy()
+        if i < 5:
+            a[0, 0] = np.inf  # non-finite action must not poison outcome_triage
+        eps.append({"episode_index": i, "task": "bimodal", "row_count": 60, "score": 100, "grade": "good", "issues": []})
+        cache[i] = {"state": s, "action": a}
+        eff[i] = (s, s)
+    tri = compute_task_outcome_triage(eps, cache, {}, {}, {}, ee_names, 20.0)
+    assert tri["suspected_episode_indices"] == []
+    cpcc = compute_cohort_curation(eps, eff, {}, {}, {}, tri, ee_names, fps=20.0)
+    dropped = set(cpcc["recommended_drop_indices"])
+    assert not ({1, 2, 3, 4, 14, 47, 48, 49} & dropped)
+
+    # n=600 (>512 ref pool cap): exact self-masking catches a 2-outlier failed pair
+    eps600, cache600 = [], {}
+    for i in range(600):
+        goal = np.array([0.5, 0.2, 0.5]) if i < 598 else np.array([-0.5, -0.5, 0.9])
+        s = np.hstack([np.linspace([0.0, 0.0, 0.2], goal, 40), np.zeros((40, 3))]).astype(np.float32)
+        eps600.append({"episode_index": i, "task": "large", "row_count": 40})
+        cache600[i] = {"state": s, "action": s}
+    tri600 = compute_task_outcome_triage(eps600, cache600, {}, {}, {}, ee_names, 20.0)
+    assert set(tri600["suspected_episode_indices"]) == {598, 599}

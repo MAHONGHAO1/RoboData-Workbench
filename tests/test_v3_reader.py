@@ -136,3 +136,50 @@ def test_multicamera_missing_and_time_mapping_failures_are_reported_per_camera(t
     issues = report["episodes"][0]["issues"]
     assert any(issue["rule"] == "video_frame_count" and issue["evidence"].get("camera") == cameras[1]
                for issue in issues)
+
+
+def test_studio_resolves_v3_task_from_data_task_index_when_episodes_parquet_omits_tasks(tmp_path):
+    """Official HF LeRobot v3.0 datasets like lerobot/libero omit `tasks` from meta/episodes/*.parquet."""
+    from robodata.studio.engine import StudioManager
+
+    v3_fixture(tmp_path)
+    pd.DataFrame({"task_index": [0, 1]}, index=["Put bowl on plate", "Open top drawer"]).to_parquet(
+        tmp_path / "meta/tasks.parquet"
+    )
+    ep_path = tmp_path / "meta/episodes/chunk-000/file-000.parquet"
+    ep_df = pd.read_parquet(ep_path).drop(columns=["tasks"])
+    ep_df.to_parquet(ep_path, index=False)
+
+    data_path = tmp_path / "data/chunk-002/file-005.parquet"
+    data_df = pd.read_parquet(data_path)
+    data_df.loc[data_df["episode_index"] == 1, "task_index"] = 1
+    data_df.to_parquet(data_path, index=False)
+
+    mgr = StudioManager(recipe_cache_root=tmp_path / "_cache")
+    sess = mgr.open_dataset(kind="local", path=str(tmp_path), start_deep_scan=False, ignore_sidecar=True)
+    assert sess.episodes[0]["task"] == "Put bowl on plate"
+    assert sess.episodes[1]["task"] == "Open top drawer"
+    assert sess.episodes[2]["task"] == "Put bowl on plate"
+
+
+def test_v3_tasks_parquet_index_level_0_and_np_bool_safety(tmp_path):
+    """Plain PyArrow __index_level_0__ tasks.parquet resolves task names; np.bool_ never coerces to task index 1."""
+    import numpy as np
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    from robodata.dataset import load_metadata
+    from robodata.studio.session import _extract_task_text
+    from robodata.studio.shard_worker import _lookup_task_idx
+
+    v3_fixture(tmp_path)
+    pq.write_table(
+        pa.table({"task_index": [0, 1], "__index_level_0__": ["Pick mug", "Close drawer"]}),
+        tmp_path / "meta/tasks.parquet",
+    )
+    ds = load_metadata(tmp_path)
+    assert ds["tasks"][0]["task"] == "Pick mug"
+    assert ds["tasks"][1]["task"] == "Close drawer"
+
+    meta = {"tasks": {0: {"task": "Zero"}, 1: {"task": "One"}}}
+    assert _lookup_task_idx(meta, np.bool_(True)) is None
+    assert _extract_task_text(meta, {"task_index": np.bool_(True)}, [np.bool_(True)]) == "Robot Demonstration"

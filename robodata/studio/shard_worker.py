@@ -19,6 +19,7 @@ STAGE1_PARQUET_COLS = (
     "episode_index",
     "frame_index",
     "timestamp",
+    "task_index",
     "observation.state",
     "action",
 )
@@ -93,6 +94,7 @@ def load_shard_raw_cols(shard_path: Path) -> tuple[dict[str, Any], int]:
         "episode_index": table.column("episode_index").to_numpy(zero_copy_only=False) if "episode_index" in col_names else None,
         "frame_index": table.column("frame_index").to_numpy(zero_copy_only=False) if "frame_index" in col_names else None,
         "timestamp": table.column("timestamp").to_numpy(zero_copy_only=False) if "timestamp" in col_names else None,
+        "task_index": table.column("task_index").to_numpy(zero_copy_only=False) if "task_index" in col_names else None,
         "observation.state": arrow_vector_column_to_2d_fast(table.column("observation.state")) if "observation.state" in col_names else None,
         "action": arrow_vector_column_to_2d_fast(table.column("action")) if "action" in col_names else None,
     }
@@ -100,21 +102,25 @@ def load_shard_raw_cols(shard_path: Path) -> tuple[dict[str, Any], int]:
 
 
 def _lookup_task_idx(mini_meta: dict[str, Any], raw_idx: Any) -> str | None:
-    if isinstance(raw_idx, bool) or raw_idx is None:
+    if isinstance(raw_idx, (bool, np.bool_)) or raw_idx is None:
         return None
     try:
         as_float = float(raw_idx)
         if not np.isfinite(as_float) or int(as_float) != as_float:
             return None
         t_obj = (mini_meta.get("tasks") or {}).get(int(as_float))
-        if isinstance(t_obj, dict) and t_obj.get("task"):
-            return str(t_obj["task"])
+        if isinstance(t_obj, dict) and str(t_obj.get("task") or "").strip():
+            return str(t_obj["task"]).strip()
     except (TypeError, ValueError):
         return None
     return None
 
 
-def _extract_task_fast(mini_meta: dict[str, Any], ep_entry: dict[str, Any]) -> str:
+def _extract_task_fast(
+    mini_meta: dict[str, Any],
+    ep_entry: dict[str, Any],
+    ep_task_indices: Any = None,
+) -> str:
     tasks_raw = ep_entry.get("tasks")
     if isinstance(tasks_raw, str) and tasks_raw.strip():
         return tasks_raw.strip()
@@ -130,6 +136,11 @@ def _extract_task_fast(mini_meta: dict[str, Any], ep_entry: dict[str, Any]) -> s
     resolved_idx = _lookup_task_idx(mini_meta, ep_entry.get("task_index"))
     if resolved_idx:
         return resolved_idx
+    if ep_task_indices is not None and len(ep_task_indices) > 0:
+        for raw_idx in ep_task_indices:
+            resolved_frame = _lookup_task_idx(mini_meta, raw_idx)
+            if resolved_frame:
+                return resolved_frame
     return "Robot Demonstration"
 
 
@@ -190,7 +201,7 @@ def scan_shard_summary_worker(payload: dict[str, Any]) -> tuple[dict[int, dict[s
 
         shard_summary[ep_idx] = {
             "episode_index": ep_idx,
-            "task": _extract_task_fast(mini_meta, ep_meta_entry),
+            "task": _extract_task_fast(mini_meta, ep_meta_entry, ep_cols.get("task_index")),
             "row_count": analyzed["row_count"],
             "duration_s": analyzed["duration_s"],
             "score": analyzed["score"],
