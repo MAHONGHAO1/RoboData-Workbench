@@ -160,3 +160,26 @@ def test_studio_resolves_v3_task_from_data_task_index_when_episodes_parquet_omit
     assert sess.episodes[0]["task"] == "Put bowl on plate"
     assert sess.episodes[1]["task"] == "Open top drawer"
     assert sess.episodes[2]["task"] == "Put bowl on plate"
+
+
+def test_v3_tasks_parquet_index_level_0_and_np_bool_safety(tmp_path):
+    """Plain PyArrow __index_level_0__ tasks.parquet resolves task names; np.bool_ never coerces to task index 1."""
+    import numpy as np
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    from robodata.dataset import load_metadata
+    from robodata.studio.session import _extract_task_text
+    from robodata.studio.shard_worker import _lookup_task_idx
+
+    v3_fixture(tmp_path)
+    pq.write_table(
+        pa.table({"task_index": [0, 1], "__index_level_0__": ["Pick mug", "Close drawer"]}),
+        tmp_path / "meta/tasks.parquet",
+    )
+    ds = load_metadata(tmp_path)
+    assert ds["tasks"][0]["task"] == "Pick mug"
+    assert ds["tasks"][1]["task"] == "Close drawer"
+
+    meta = {"tasks": {0: {"task": "Zero"}, 1: {"task": "One"}}}
+    assert _lookup_task_idx(meta, np.bool_(True)) is None
+    assert _extract_task_text(meta, {"task_index": np.bool_(True)}, [np.bool_(True)]) == "Robot Demonstration"

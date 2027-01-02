@@ -13,6 +13,7 @@ Strictly non-destructive: never auto-drops episodes; surfaces ranked candidates 
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import numpy as np
@@ -22,8 +23,54 @@ from .signal_remedies import apply_all_signal_remedies
 
 
 _GRIPPER_TOKENS = ("gripper", "finger", "jaw", "claw", "hand", "pinch")
-_ROT_OR_AUX_TOKENS = ("ori", "rot", "roll", "pitch", "yaw", "rx", "ry", "rz", "qx", "qy", "qz", "qw", "quat", "vel", "acc", "force", "torque", "effort")
-_POS_TOKENS = ("ee_x", "ee_y", "ee_z", "eef_x", "eef_y", "eef_z", "pos_x", "pos_y", "pos_z", "tcp_x", "tcp_y", "tcp_z", "x", "y", "z")
+_ROT_OR_AUX_WORDS = frozenset({
+    "ori", "orient", "orientation", "rot", "rotation", "roll", "pitch", "yaw",
+    "rx", "ry", "rz", "qx", "qy", "qz", "qw", "quat", "quaternion",
+    "axis", "angle", "euler", "vel", "velocity", "acc", "accel",
+    "force", "torque", "effort", "wrench", "tactile", "current", "temp",
+})
+_JOINT_WORDS = frozenset({
+    "joint", "joints", "qpos", "qvel", "shoulder", "elbow", "wrist", "pan", "lift", "flex", "base",
+})
+_CARTESIAN_AXIS_WORDS = frozenset({"x", "y", "z"})
+_CARTESIAN_PREFIX_WORDS = frozenset({"ee", "eef", "tcp", "end", "effector", "cartesian", "pos", "position", "xyz"})
+_GENERIC_DIM_RE = re.compile(r"^(?:dim|ch|channel|feat|feature|s|state|obs|j)[_.]?\d+$")
+_TOKEN_SPLIT_RE = re.compile(r"[^a-z0-9]+")
+
+
+def _name_words(name: str) -> set[str]:
+    return {w for w in _TOKEN_SPLIT_RE.split(name.lower()) if w}
+
+
+def _is_cartesian_pos_name(name: str) -> bool:
+    """True iff `name` denotes a Cartesian translation axis (x/y/z), excluding rotations and joint positions."""
+    low = name.strip().lower()
+    if not low or _GENERIC_DIM_RE.match(low):
+        return False
+    words = _name_words(low)
+    if not words or (words & _ROT_OR_AUX_WORDS) or (words & _JOINT_WORDS):
+        return False
+    if "axis_angle" in low:
+        return False
+    if low in _CARTESIAN_AXIS_WORDS:
+        return True
+    last = [w for w in _TOKEN_SPLIT_RE.split(low) if w][-1]
+    if last in _CARTESIAN_AXIS_WORDS:
+        return True
+    return bool(words & _CARTESIAN_AXIS_WORDS) and bool(words & _CARTESIAN_PREFIX_WORDS)
+
+
+def _is_explicit_non_gripper_name(name: str) -> bool:
+    """True iff `name` explicitly labels a non-gripper physical channel (rotation, joint, Cartesian axis)."""
+    low = name.strip().lower()
+    if not low or _GENERIC_DIM_RE.match(low):
+        return False
+    if any(tok in low for tok in _GRIPPER_TOKENS):
+        return False
+    words = _name_words(low)
+    if (words & _ROT_OR_AUX_WORDS) or (words & _JOINT_WORDS) or (words & _CARTESIAN_PREFIX_WORDS):
+        return True
+    return _is_cartesian_pos_name(low)
 
 
 def _select_terminal_pose_dims(feature_names: list[str], n_dims: int, s64: np.ndarray) -> tuple[list[int], bool]:
@@ -32,14 +79,8 @@ def _select_terminal_pose_dims(feature_names: list[str], n_dims: int, s64: np.nd
         return [], False
     sem = classify_channels(s64, feature_names)
     skip = set(sem.get("discrete_dims") or ()) | set(sem.get("quat_dims") or ()) | set(detect_gripper_channel_indices(feature_names, n_dims))
-    names = [str(feature_names[i]).lower() if i < len(feature_names) else "" for i in range(n_dims)]
-    pos_dims = [
-        i for i in range(n_dims)
-        if i not in skip
-        and names[i]
-        and not any(rt in names[i] for rt in _ROT_OR_AUX_TOKENS)
-        and (names[i] in _POS_TOKENS or any(names[i].endswith(f"_{t}") or names[i].endswith(f".{t}") for t in ("x", "y", "z")) or "pos" in names[i])
-    ]
+    names = [str(feature_names[i]) if i < len(feature_names) else "" for i in range(n_dims)]
+    pos_dims = [i for i in range(n_dims) if i not in skip and _is_cartesian_pos_name(names[i])]
     if len(pos_dims) >= 2:
         return pos_dims, True
     arm_dims = [i for i in range(n_dims) if i not in skip]
@@ -64,11 +105,11 @@ def detect_gripper_channel_indices(feature_names: list[str], n_dims: int) -> lis
     ]
     if named:
         return named
-    if n_dims in (14, 16):
-        return [n_dims // 2 - 1, n_dims - 1]
-    if n_dims in (6, 7, 8):
-        return [n_dims - 1]
-    return []
+    cands = [n_dims // 2 - 1, n_dims - 1] if n_dims in (14, 16) else ([n_dims - 1] if n_dims in (6, 7, 8) else [])
+    return [
+        d for d in cands
+        if not (d < len(feature_names) and _is_explicit_non_gripper_name(str(feature_names[d])))
+    ]
 
 
 def _slice_effective_matrices(
@@ -173,7 +214,11 @@ def _build_episode_kinematic_record(
     grip_ptp = 0.0
     grip_series: list[np.ndarray] = []
     s64 = s_mat.astype(np.float64, copy=False)
-    a64 = a_mat.astype(np.float64, copy=False) if (a_mat is not None and a_mat.shape == s_mat.shape) else None
+    a64 = (
+        a_mat.astype(np.float64, copy=False)
+        if (a_mat is not None and a_mat.shape == s_mat.shape and np.isfinite(a_mat).all())
+        else None
+    )
     for gc in detect_gripper_channel_indices(feature_names, s_dim):
         col = s64[:, gc]
         p2, p98 = fast_percentiles_pair(col, 2.0, 98.0)
@@ -229,23 +274,17 @@ def _compute_terminal_consensus(valid_group: list[dict[str, Any]]) -> dict[str, 
         float(np.sum(np.linalg.norm(np.diff(r["pose_mat"] / cohort_span, axis=0), axis=1)))
         for r in valid_group
     ]
-    # Cap reference pool for O(n) memory on huge cohorts while preserving exact distances on <= 512 eps
-    if n <= 512:
-        ref_mat = term_mat
-        same_pool = True
-    else:
-        step = max(1, n // 512)
-        ref_mat = term_mat[::step]
-        same_pool = False
-    k = min(3, ref_mat.shape[0] - (1 if same_pool else 0))
+    # Cap reference pool for O(n) memory on huge cohorts while ALWAYS masking exact self-matches
+    ref_idx = np.arange(n, dtype=np.int64) if n <= 512 else np.linspace(0, n - 1, 512).round().astype(np.int64)
+    ref_mat = term_mat[ref_idx]
+    k = min(3, max(1, ref_mat.shape[0] - 1))
     mu = term_mat.mean(axis=0, keepdims=True)
     term_c = term_mat - mu
-    ref_c = term_c if same_pool else (ref_mat - mu)
+    ref_c = ref_mat - mu
     sq_t = np.sum(term_c * term_c, axis=1, keepdims=True)
     sq_r = np.sum(ref_c * ref_c, axis=1, keepdims=True).T
     dist_mat = np.sqrt(np.maximum(0.0, sq_t + sq_r - 2.0 * (term_c @ ref_c.T)))
-    if same_pool:
-        np.fill_diagonal(dist_mat, np.inf)
+    dist_mat[np.arange(n, dtype=np.int64)[:, None] == ref_idx[None, :]] = np.inf
     nearest_mat = np.partition(dist_mat, k - 1, axis=1)[:, :k]
     dists_arr = np.median(nearest_mat, axis=1)
 

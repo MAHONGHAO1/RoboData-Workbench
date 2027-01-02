@@ -435,12 +435,22 @@ def probe_hdf5(root: Path) -> dict[str, Any]:
     return _probe_standard_hdf5(root)
 
 
-def _infer_hdf5_feature_names(state_key: str, state_dim: int) -> list[str]:
+def _infer_hdf5_feature_names(
+    state_key: str, state_dim: int, mapping_names: Any = None
+) -> list[str]:
+    if isinstance(mapping_names, (list, tuple)) and len(mapping_names) == state_dim:
+        cleaned = [str(n).strip() for n in mapping_names]
+        if all(cleaned):
+            return cleaned
     low_sk = state_key.lower()
     if low_sk.endswith(("ee_states", "eef_states")) and state_dim == 6:
         return ["ee_x", "ee_y", "ee_z", "ee_ori_x", "ee_ori_y", "ee_ori_z"]
     if low_sk.endswith(("ee_pos", "eef_pos")) and state_dim == 3:
         return ["ee_x", "ee_y", "ee_z"]
+    if low_sk.endswith(("joint_states", "joint_pos", "qpos")) and state_dim > 0:
+        return [f"joint_{i}" for i in range(state_dim)]
+    if low_sk.endswith(("gripper_states", "gripper_qpos")) and state_dim > 0:
+        return [f"gripper_{i}" for i in range(state_dim)]
     return [f"dim_{i}" for i in range(state_dim)]
 
 
@@ -564,7 +574,7 @@ def load_hdf5_dataset(
             progress_cb(ep_idx + 1, len(entries), file_path.name)
 
     state_dim = episodes_loaded[0]["state"].shape[1] if episodes_loaded else 0
-    feature_names = _infer_hdf5_feature_names(state_key, state_dim)
+    feature_names = _infer_hdf5_feature_names(state_key, state_dim, mapping.get("feature_names"))
     return {
         "format_version": "HDF5 (native)",
         "robot": f"HDF5 ({layout})",

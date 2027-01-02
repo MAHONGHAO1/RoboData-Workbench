@@ -106,6 +106,21 @@ def _extract_feature_names(info: dict[str, Any]) -> list[str]:
     return []
 
 
+def _lookup_meta_task(metadata: dict[str, Any], raw_idx: Any) -> str | None:
+    if isinstance(raw_idx, (bool, np.bool_)) or raw_idx is None:
+        return None
+    try:
+        as_float = float(raw_idx)
+        if not np.isfinite(as_float) or int(as_float) != as_float:
+            return None
+        t_obj = (metadata.get("tasks") or {}).get(int(as_float))
+        if isinstance(t_obj, dict) and str(t_obj.get("task") or "").strip():
+            return str(t_obj["task"]).strip()
+    except (TypeError, ValueError):
+        return None
+    return None
+
+
 def _extract_task_text(
     metadata: dict[str, Any],
     ep_entry: dict[str, Any],
@@ -118,27 +133,19 @@ def _extract_task_text(
         first = tasks[0]
         if isinstance(first, str) and first.strip():
             return first.strip()
-        try:
-            return str(metadata["tasks"][int(first)]["task"])
-        except (KeyError, IndexError, TypeError, ValueError):
-            pass
-    task_idx = ep_entry.get("task_index")
-    if task_idx is not None:
-        try:
-            return str(metadata["tasks"][int(task_idx)]["task"])
-        except (KeyError, IndexError, TypeError, ValueError):
-            pass
+        resolved = _lookup_meta_task(metadata, first)
+        if resolved:
+            return resolved
+    if isinstance(ep_entry.get("task"), str) and ep_entry["task"].strip():
+        return ep_entry["task"].strip()
+    resolved_idx = _lookup_meta_task(metadata, ep_entry.get("task_index"))
+    if resolved_idx:
+        return resolved_idx
     if ep_task_indices is not None and len(ep_task_indices) > 0:
-        tasks_map = metadata.get("tasks") or {}
         for raw_idx in ep_task_indices:
-            try:
-                as_float = float(raw_idx)
-                if np.isfinite(as_float) and int(as_float) == as_float:
-                    t_obj = tasks_map.get(int(as_float))
-                    if isinstance(t_obj, dict) and t_obj.get("task"):
-                        return str(t_obj["task"])
-            except (TypeError, ValueError):
-                continue
+            resolved_frame = _lookup_meta_task(metadata, raw_idx)
+            if resolved_frame:
+                return resolved_frame
     return "Robot Demonstration"
 
 

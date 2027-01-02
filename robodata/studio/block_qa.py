@@ -55,8 +55,9 @@ class BlockQAConfig:
     moving_view_mad_med: float = 6.0
     moving_view_mad_p75: float = 11.0
     moving_blur_abs_sharp_max: float = 160.0
-    moving_blur_retention_start: float = 0.42
-    moving_blur_retention_full: float = 0.22
+    moving_blur_retention_start: float = 0.62
+    moving_blur_retention_full: float = 0.42
+    moving_blur_peak_tile_ret_max: float = 0.65
     moving_occ_sd_ratio_max: float = 0.42
     moving_occ_sharp_max: float = 120.0
 
@@ -229,6 +230,7 @@ def _score_moving_view_blur_and_occ(
     sd_t: float,
     med_sd: float,
     ref_med_topk: float,
+    ref_med_peak_tile: float,
     s_global: float,
     luma_shift: float,
     d_hi: float,
@@ -238,10 +240,12 @@ def _score_moving_view_blur_and_occ(
     """Coordinate-invariant blur & near-lens occlusion scoring for moving (e.g. wrist/ego) cameras."""
     k = min(cfg.active_tile_count, int(tile_en_t.size))
     top_en_sum = float(np.sum(np.sort(tile_en_t)[-k:])) if k > 0 else 0.0
+    peak_ret = (float(np.max(tile_en_t)) / ref_med_peak_tile) if (tile_en_t.size > 0 and ref_med_peak_tile > 1e-4) else 0.0
     blur_sc = 0.0
     if (
         ref_med_topk >= cfg.blur_ref_energy_min
         and sh_t < cfg.moving_blur_abs_sharp_max
+        and peak_ret < cfg.moving_blur_peak_tile_ret_max
         and abs(s_global) < cfg.blur_max_global_shift
         and abs(luma_shift) < cfg.blur_max_luma_shift
     ):
@@ -291,7 +295,13 @@ def _score_block_qa_frames(
     med_ent = float(np.median(ent_global[valid_mask]))
 
     med_tile_mu = np.median(tile_mu[valid_mask], axis=0)
-    mad_tile_mu = 1.4826 * np.median(np.abs(tile_mu[valid_mask] - med_tile_mu), axis=0)
+    tile_delta_all = tile_mu - med_tile_mu
+    shift_pcts = np.percentile(tile_delta_all, [cfg.shift_low_pct, cfg.shift_high_pct], axis=1)
+    s_pos_all = np.maximum(0.0, shift_pcts[0])
+    s_neg_all = np.minimum(0.0, shift_pcts[1])
+    s_global_all = s_pos_all + s_neg_all
+    # Illumination-compensated spatial MAD prevents stationary AE ramps from spoofing moving_view
+    mad_tile_mu = 1.4826 * np.median(np.abs(tile_delta_all[valid_mask] - s_global_all[valid_mask, None]), axis=0)
     med_tile_sd = np.median(tile_sd[valid_mask], axis=0)
     med_tile_en = np.median(tile_en[valid_mask], axis=0)
     q75_tile_en = np.percentile(tile_en[valid_mask], 75, axis=0)
@@ -309,15 +319,15 @@ def _score_block_qa_frames(
         if moving_view
         else ref_med_active
     )
+    ref_med_peak_tile = (
+        float(np.median(np.max(tile_en[valid_mask], axis=1))) + 1e-4
+        if moving_view
+        else 1.0
+    )
 
     a_exp = np.zeros(n, dtype=np.float64)
     a_occ = np.zeros(n, dtype=np.float64)
     a_blur = np.zeros(n, dtype=np.float64)
-
-    tile_delta_all = tile_mu - med_tile_mu
-    shift_pcts = np.percentile(tile_delta_all, [cfg.shift_low_pct, cfg.shift_high_pct], axis=1)
-    s_pos_all = np.maximum(0.0, shift_pcts[0])
-    s_neg_all = np.minimum(0.0, shift_pcts[1])
     active_en_all = tile_en[:, active_tiles]
     active_rets_all = active_en_all / np.maximum(med_tile_en[active_tiles], 12.0)
     q75_active_all = np.percentile(active_rets_all, 75, axis=1)
@@ -363,6 +373,7 @@ def _score_block_qa_frames(
                 sd_t=float(sd_global[t]),
                 med_sd=med_sd,
                 ref_med_topk=ref_med_topk,
+                ref_med_peak_tile=ref_med_peak_tile,
                 s_global=s_global,
                 luma_shift=luma_shift,
                 d_hi=d_hi,

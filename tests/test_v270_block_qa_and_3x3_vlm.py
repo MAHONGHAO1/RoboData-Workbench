@@ -402,3 +402,44 @@ def test_block_qa_moving_viewpoint_white_table_no_fp_and_real_defects_preserved(
         closeup[t] = c_img
     bqa_cu = evaluate_block_qa_gate(closeup, fps=30.0, check_freeze=False)
     assert "motion_blur" not in bqa_cu["defect_types"]
+
+
+def test_block_qa_ae_ramp_occlusion_and_moving_1d_motion_blur():
+    """Stationary AE ramps must not spoof moving_view; moving cameras must still catch 1D directional motion blur."""
+    rng = np.random.default_rng(42)
+    h, w = 160, 200
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+
+    # 1. Stationary camera with +-18 luma AE ramp + 44% partial near-lens occlusion -> MUST catch occlusion
+    base = np.clip(
+        120.0 + 40.0 * np.sin(xx * 0.18) * np.cos(yy * 0.15) + 35.0 * np.sin((xx - yy) * 0.25),
+        20.0,
+        235.0,
+    ).astype(np.float32)
+    ae_frames = [np.clip(base + (-18.0 + 36.0 * t / 15.0), 0.0, 255.0).astype(np.float32) for t in range(16)]
+    for t in (7, 8, 9):
+        ae_frames[t][: int(h * 0.66), : int(w * 0.66)] = 45.0
+    r_ae = evaluate_block_qa_gate(ae_frames, fps=30.0, check_freeze=False)
+    assert r_ae["has_defect"] is True
+    assert "near_lens_occlusion" in r_ae["defect_types"]
+
+    # 2. Moving camera with 13px horizontal 1D motion blur -> MUST catch motion_blur
+    mov_frames = [
+        np.clip(
+            120.0
+            + 40.0 * np.sin((xx + t * 9.0) * 0.18) * np.cos((yy + t * 5.0) * 0.15)
+            + 35.0 * np.sin((xx - yy + t * 9.0) * 0.25)
+            + rng.normal(0.0, 2.0, (h, w)),
+            0.0,
+            255.0,
+        ).astype(np.float32)
+        for t in range(16)
+    ]
+    k13 = np.ones(13, dtype=np.float32) / 13.0
+    for t in (5, 6, 7):
+        mov_frames[t] = np.apply_along_axis(
+            lambda row: np.convolve(np.pad(row, 6, mode="edge"), k13, mode="valid"), 1, mov_frames[t]
+        )
+    r_1d = evaluate_block_qa_gate(mov_frames, fps=30.0, check_freeze=False)
+    assert r_1d["has_defect"] is True
+    assert "motion_blur" in r_1d["defect_types"]

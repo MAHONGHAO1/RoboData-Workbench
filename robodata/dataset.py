@@ -234,6 +234,9 @@ def _legacy_tasks(root: Path) -> dict[int, dict]:
         if "task" in table.columns:
             return {int(row["task_index"]): {"task_index": int(row["task_index"]), "task": str(row["task"])}
                     for row in table.to_dict("records")}
+        if "__index_level_0__" in table.columns and "task_index" in table.columns:
+            return {int(row["task_index"]): {"task_index": int(row["task_index"]), "task": str(row["__index_level_0__"])}
+                    for row in table.to_dict("records")}
         if "task_index" in table.columns:
             return {int(row["task_index"]): {"task_index": int(row["task_index"]), "task": str(name)}
                     for name, row in table.iterrows()}
@@ -317,6 +320,11 @@ def _load_v30_tables(
     if 'task' in task_table.columns:
         tasks = {
             int(row['task_index']): {'task_index': int(row['task_index']), 'task': str(row['task'])}
+            for _, row in task_table.iterrows()
+        }
+    elif '__index_level_0__' in task_table.columns:
+        tasks = {
+            int(row['task_index']): {'task_index': int(row['task_index']), 'task': str(row['__index_level_0__'])}
             for _, row in task_table.iterrows()
         }
     else:

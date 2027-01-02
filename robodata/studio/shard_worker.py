@@ -102,15 +102,15 @@ def load_shard_raw_cols(shard_path: Path) -> tuple[dict[str, Any], int]:
 
 
 def _lookup_task_idx(mini_meta: dict[str, Any], raw_idx: Any) -> str | None:
-    if isinstance(raw_idx, bool) or raw_idx is None:
+    if isinstance(raw_idx, (bool, np.bool_)) or raw_idx is None:
         return None
     try:
         as_float = float(raw_idx)
         if not np.isfinite(as_float) or int(as_float) != as_float:
             return None
         t_obj = (mini_meta.get("tasks") or {}).get(int(as_float))
-        if isinstance(t_obj, dict) and t_obj.get("task"):
-            return str(t_obj["task"])
+        if isinstance(t_obj, dict) and str(t_obj.get("task") or "").strip():
+            return str(t_obj["task"]).strip()
     except (TypeError, ValueError):
         return None
     return None

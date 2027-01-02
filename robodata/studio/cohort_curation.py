@@ -15,11 +15,10 @@ import numpy as np
 
 from .channel_semantics import classify_channels, fast_percentiles_pair
 from .dataset_toxicity import _GRID_SIZE, _active_continuous_dims, _pick_2d_projection, _slice_mat
+from .outcome_triage import _is_cartesian_pos_name, _is_explicit_non_gripper_name
 from .physics_qc import compute_sparc_and_ldj
 
 _GRIPPER_TOKENS = ("gripper", "finger", "jaw", "claw", "hand", "pinch")
-_ROT_OR_AUX_TOKENS = ("ori", "rot", "roll", "pitch", "yaw", "rx", "ry", "rz", "qx", "qy", "qz", "qw", "quat", "vel", "acc", "force", "torque", "effort")
-_POS_TOKENS = ("ee_x", "ee_y", "ee_z", "eef_x", "eef_y", "eef_z", "pos_x", "pos_y", "pos_z", "tcp_x", "tcp_y", "tcp_z", "x", "y", "z")
 _DELTA_SKIP_RULES = frozenset({
     "high_action_jerk", "state_action_lag", "action_tracking_stall", "joint_limit_saturation",
 })
@@ -29,15 +28,10 @@ def _select_translation_subdims(s_dims: list[int], feature_names: list[str] | No
     """Return (local_indices, is_isotropic_cartesian) inside `pos[:, :common_d]`."""
     if not feature_names or not s_dims or common_d <= 0:
         return list(range(common_d)), False
-    local_pos: list[int] = []
-    for loc_i, orig_d in enumerate(s_dims[:common_d]):
-        if orig_d >= len(feature_names):
-            continue
-        nm = str(feature_names[orig_d]).lower()
-        if any(rt in nm for rt in _ROT_OR_AUX_TOKENS):
-            continue
-        if nm in _POS_TOKENS or any(nm.endswith(f"_{t}") or nm.endswith(f".{t}") for t in ("x", "y", "z")) or "pos" in nm:
-            local_pos.append(loc_i)
+    local_pos = [
+        loc_i for loc_i, orig_d in enumerate(s_dims[:common_d])
+        if orig_d < len(feature_names) and _is_cartesian_pos_name(str(feature_names[orig_d]))
+    ]
     return (local_pos, True) if len(local_pos) >= 2 else (list(range(common_d)), False)
 
 
@@ -61,6 +55,8 @@ def _detect_mat_gripper_dims(mat: np.ndarray, feature_names: list[str] | None) -
     if found or n_dims not in (6, 7, 8, 14, 16):
         return found
     for d in ([n_dims // 2 - 1, n_dims - 1] if n_dims in (14, 16) else [n_dims - 1]):
+        if d < len(names) and _is_explicit_non_gripper_name(str(names[d])):
+            continue
         col = mat[:, d].astype(np.float64, copy=False)
         lo, hi = float(np.min(col)), float(np.max(col))
         if hi - lo > 0.05 and float((((col - lo) / (hi - lo) <= 0.25) | ((col - lo) / (hi - lo) >= 0.75)).mean()) >= 0.55:
@@ -208,11 +204,38 @@ def _measure_task_cohort_kinematics(
 
     valid_ids = [int(ep["episode_index"]) for ep in group if kin_map[int(ep["episode_index"])]["pos"] is not None]
     common_d, cohort_span, speeds_by_ep, v_ref = 0, np.ones(1), {}, 1.0
+    aligned_pos: dict[int, np.ndarray] = {}
+    aligned_vel: dict[int, np.ndarray] = {}
+    aligned_dims: list[int] = []
     if valid_ids:
-        common_d = min(int(kin_map[i]["pos"].shape[1]) for i in valid_ids)
-        spans = [np.maximum(p95 - p5, (p.max(axis=0) - p.min(axis=0)) * 0.25) for p in (kin_map[i]["pos"][:, :common_d] for i in valid_ids) for p5, p95 in (fast_percentiles_pair(p, 5.0, 95.0),)]
+        # Align columns across the task cohort when all episodes share the same state matrix width
+        can_align_raw = all(
+            kin_map[i]["cov_mat"] is not None and kin_map[i]["s"] is not None and kin_map[i]["s"].shape[0] >= 4
+            for i in valid_ids
+        ) and len({int(kin_map[i]["cov_mat"].shape[1]) for i in valid_ids}) == 1
+        if can_align_raw:
+            union_dims = sorted({d for i in valid_ids for d in (kin_map[i].get("pos_dims") or ())})
+            if union_dims:
+                aligned_dims = union_dims
+                for i in valid_ids:
+                    mat_i = kin_map[i]["cov_mat"][:, union_dims]
+                    aligned_pos[i] = mat_i
+                    aligned_vel[i] = np.diff(mat_i, axis=0)
+        if not aligned_pos:
+            common_d = min(int(kin_map[i]["pos"].shape[1]) for i in valid_ids)
+            aligned_dims = list(kin_map[valid_ids[0]].get("pos_dims") or range(common_d))[:common_d]
+            for i in valid_ids:
+                aligned_pos[i] = kin_map[i]["pos"][:, :common_d]
+                aligned_vel[i] = kin_map[i]["vel"][:, :common_d]
+        else:
+            common_d = len(aligned_dims)
+        spans = [
+            np.maximum(p95 - p5, (p.max(axis=0) - p.min(axis=0)) * 0.25)
+            for p in (aligned_pos[i] for i in valid_ids)
+            for p5, p95 in (fast_percentiles_pair(p, 5.0, 95.0),)
+        ]
         cohort_span = np.maximum(np.median(np.vstack(spans), axis=0), 1e-4)
-        speeds_by_ep = {i: np.linalg.norm(kin_map[i]["vel"][:, :common_d] / cohort_span, axis=1) / math.sqrt(max(1, common_d)) for i in valid_ids}
+        speeds_by_ep = {i: np.linalg.norm(aligned_vel[i] / cohort_span, axis=1) / math.sqrt(max(1, common_d)) for i in valid_ids}
         v_ref = max(float(np.median([float(np.percentile(speeds_by_ep[i], 75.0)) for i in valid_ids])), 1e-5)
 
     all_cached_pos = cohort_space == "position" and all(
@@ -225,10 +248,10 @@ def _measure_task_cohort_kinematics(
         if idx not in speeds_by_ep or common_d <= 0:
             recs[idx] = {"valid": False, "hes": 0.0, "arc": 1.0, "tort": 1.0, "dur": float(max(1, int(ep.get("row_count") or 1))), "sparc": None, "ldj": None, "path_excess_ratio": 1.0, "z_hes": 0.0, "z_path": 0.0, "z_dur": 0.0, "z_term": 0.0, "smoothness_z": 0.0}
             continue
-        sp, pos_n = speeds_by_ep[idx], kin["pos"][:, :common_d] / cohort_span
+        sp, pos_n = speeds_by_ep[idx], aligned_pos[idx] / cohort_span
         arc = float(np.sum(sp))
         exc = max(float(np.linalg.norm(pos_n[-1] - pos_n[0])), float(np.max(np.linalg.norm(pos_n - pos_n[0], axis=1)))) / math.sqrt(common_d)
-        src = (ep.get("metrics") or {}) if all_cached_pos else compute_sparc_and_ldj(kin["pos"], fps)
+        src = (ep.get("metrics") or {}) if all_cached_pos else compute_sparc_and_ldj(aligned_pos[idx], fps)
         recs[idx] = {"valid": True, "hes": _sustained_pause_fraction(sp, _extract_gripper_mask(kin["s"], kin["a"], feature_names, fps, sp.size), v_ref, fps), "arc": arc, "tort": arc / max(exc, 0.15), "dur": float(sp.size), "sparc": _fopt(src.get("sparc_score")), "ldj": _fopt(src.get("ldj_score")), "z_dur": 0.0, "z_term": 0.0}
 
     if valid_ids:
@@ -240,27 +263,27 @@ def _measure_task_cohort_kinematics(
         z_dur = _robust_zscores(np.log(np.maximum(dur_arr, 0.1)), min_scale=0.15)
         z_term_map: dict[int, float] = {i: 0.0 for i in valid_ids}
         if len(valid_ids) >= 12:
-            sub_dims, is_iso_pos = _select_translation_subdims(kin_map[valid_ids[0]].get("pos_dims") or [], feature_names, common_d)
+            sub_dims, is_iso_pos = _select_translation_subdims(aligned_dims, feature_names, common_d)
             raw_sub_span = cohort_span[sub_dims]
             max_sub = max(float(np.max(raw_sub_span)), 1e-4)
             sub_scale = np.full_like(raw_sub_span, max_sub) if is_iso_pos else np.maximum(raw_sub_span, max(1e-4, 0.15 * max_sub))
-            term_mat = np.vstack([np.mean(kin_map[i]["pos"][-min(3, kin_map[i]["pos"].shape[0]) :, sub_dims], axis=0) / sub_scale for i in valid_ids])
-            pose_arcs = [float(np.sum(np.linalg.norm(np.diff(kin_map[i]["pos"][:, sub_dims] / sub_scale, axis=0), axis=1))) for i in valid_ids]
+            term_mat = np.vstack([np.mean(aligned_pos[i][-min(3, aligned_pos[i].shape[0]) :, sub_dims], axis=0) / sub_scale for i in valid_ids])
+            pose_arcs = [float(np.sum(np.linalg.norm(np.diff(aligned_pos[i][:, sub_dims] / sub_scale, axis=0), axis=1))) for i in valid_ids]
             med_pose_arc = float(np.median(pose_arcs))
             ref_n = len(valid_ids)
-            ref_mat = term_mat if ref_n <= 512 else term_mat[:: max(1, ref_n // 512)]
-            same_pool = ref_n <= 512
-            k_nn = min(5, max(2, ref_mat.shape[0] // 10), ref_mat.shape[0] - (1 if same_pool else 0))
+            ref_idx = np.arange(ref_n, dtype=np.int64) if ref_n <= 512 else np.linspace(0, ref_n - 1, 512).round().astype(np.int64)
+            ref_mat = term_mat[ref_idx]
+            k_nn = min(3, max(2, ref_mat.shape[0] // 15), max(1, ref_mat.shape[0] - 1))
             if k_nn >= 1 and med_pose_arc > 0.15:
                 mu_t = term_mat.mean(axis=0, keepdims=True)
-                tc, rc = term_mat - mu_t, (term_mat - mu_t) if same_pool else (ref_mat - mu_t)
+                tc, rc = term_mat - mu_t, ref_mat - mu_t
                 dmat = np.sqrt(np.maximum(0.0, np.sum(tc * tc, axis=1, keepdims=True) + np.sum(rc * rc, axis=1, keepdims=True).T - 2.0 * (tc @ rc.T)))
-                if same_pool:
-                    np.fill_diagonal(dmat, np.inf)
+                dmat[np.arange(ref_n, dtype=np.int64)[:, None] == ref_idx[None, :]] = np.inf
                 knn_d = np.median(np.partition(dmat, k_nn - 1, axis=1)[:, :k_nn], axis=1)
                 med_knn = float(np.median(knn_d))
                 if (med_knn / med_pose_arc) < 0.18:
-                    zt = _robust_zscores(np.log1p(knn_d / max(med_knn, 1e-4)), min_scale=0.18)
+                    knn_floor = max(med_knn, 0.06 * med_pose_arc, 1e-4)
+                    zt = _robust_zscores(np.log1p(knn_d / knn_floor), min_scale=0.22)
                     z_term_map = dict(zip(valid_ids, zt.tolist()))
         sp_ids, ld_ids = [i for i in valid_ids if recs[i]["sparc"] is not None], [i for i in valid_ids if recs[i]["ldj"] is not None]
         z_sp = dict(zip(sp_ids, _robust_zscores(np.asarray([recs[i]["sparc"] for i in sp_ids]), min_scale=0.5).tolist())) if sp_ids else {}
